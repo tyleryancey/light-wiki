@@ -8,8 +8,8 @@ Light Wiki v1: a search-only, link-stripped, native-Compose Wikipedia reader for
 
 ## Standing layout this plan assumes (verify at session start)
 
-- `~/Documents/lightphone/light-sdk` — clone of `tyleryancey/light-sdk` mirroring upstream; staging for `new-light-tool`. Never commit to its `main`; `lightphone/*` is strictly read-only (no pushes/issues/PRs — CONTRIBUTING bars AI-generated contributions; all upstream communication is Tyler's, human-written).
-- `~/Documents/lightphone/light-workspace` — house CI, templates (`ci/templates/`), docs (`docs/README-CHECKLIST.md`, `docs/SYNCING.md`), skills.
+- `~/Projects/lightphone/light-sdk` — clone of `tyleryancey/light-sdk` mirroring upstream; staging for `new-light-tool`. Never commit to its `main`; `lightphone/*` is strictly read-only (no pushes/issues/PRs — CONTRIBUTING bars AI-generated contributions; all upstream communication is Tyler's, human-written).
+- `~/Projects/lightphone/light-workspace` — house CI, templates (`ci/templates/`), docs (`docs/README-CHECKLIST.md`, `docs/SYNCING.md`), skills.
 - `~/.claude/skills/{new-light-tool,run-light-tool,release-tool,sync-resolve,workspace-health}` — symlinked house skills; use them, don't reimplement.
 - **`~/Documents/_archive/lightos/lightwiki`** — the May 2026 Phase-1 app (WebView-era; 21 commits; 61 green JVM tests). **Read-only donor**: pipeline semantics, test fixtures/assertions, `rendering-exclusions.md`, `article.css` typography values. Never modify it.
 - `export JAVA_HOME=$(/usr/libexec/java_home -v 17)` before any `./gradlew`, **every shell**.
@@ -60,7 +60,7 @@ Target layout, module ownership, document model, pipeline order, network contrac
 Reviews: every milestone ends with a fresh-context code review (scope named per milestone below); one full pre-submission pass in M8.
 
 ### M0 — Scaffold, identity, CI green *(verification tier: CI)*
-- [ ] Confirm with Tyler: `id`/`label` (permanent), then run the **`new-light-tool`** skill end-to-end (greenfield branch in the light-sdk clone → toml identity commit → `create-tool-repo.sh` → local clone `~/Documents/lightphone/light-wiki` → templates on a `docs/plan-of-record` branch).
+- [ ] Confirm with Tyler: `id`/`label` (permanent), then run the **`new-light-tool`** skill end-to-end (greenfield branch in the light-sdk clone → toml identity commit → `create-tool-repo.sh` → local clone `~/Projects/lightphone/light-wiki` → templates on a `docs/plan-of-record` branch).
 - [ ] Seed repo `CLAUDE.md` from `light-workspace/ci/templates/CLAUDE.md` + this plan + 03 (carry: verified facts, toml block, architecture, milestones, defense seed, sharp edges). Seed `00-ASSESSMENT.md` (feasibility: the §Verified facts above + the two risk spikes named in M2/M6).
 - [ ] **Stop for Tyler:** the two Actions secrets (`LIGHT_PACKAGES_TOKEN`, `LIGHT_CI_PAT`) — print the `gh secret set` commands for him to run; **never accept or echo a token value** (house incident rule). Resume on `gh secret list -R tyleryancey/light-wiki` showing both.
 - [ ] First PR green (`check / check` + `submission-check / submission-check`).
