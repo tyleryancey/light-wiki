@@ -28,7 +28,7 @@ class SnippetTextTest {
 
     @Test
     fun trimsWhitespace() {
-        assertEquals("hello.", stripSnippetHtml("   <span>hello.</span>   "))
+        assertEquals("Hello.", stripSnippetHtml("   <span>Hello.</span>   "))
     }
 
     @Test
@@ -75,14 +75,31 @@ class SnippetTextTest {
     @Test
     fun balancedClosersDoNotGetEllipsis() {
         // "...this (per X)" is a complete-feeling tail.
-        assertEquals("ends with quote\"", stripSnippetHtml("ends with quote\""))
-        assertEquals("ends with paren)", stripSnippetHtml("ends with paren)"))
-        assertEquals("ends with bracket]", stripSnippetHtml("ends with bracket]"))
+        assertEquals("Ends with quote\"", stripSnippetHtml("Ends with quote\""))
+        assertEquals("Ends with paren)", stripSnippetHtml("Ends with paren)"))
+        assertEquals("Ends with bracket]", stripSnippetHtml("Ends with bracket]"))
     }
 
     @Test
     fun emptyInputDoesNotGetEllipsis() {
         // Pure-whitespace → empty after trim → no decoration.
         assertEquals("", stripSnippetHtml("   "))
+    }
+
+    @Test
+    fun `a snippet that starts mid-sentence gets a leading ellipsis`() {
+        assertEquals("…the cat sat on the mat.", stripSnippetHtml("the cat sat on the mat."))
+        assertEquals("…, and then it rained…", stripSnippetHtml(", and then it rained"))
+        assertEquals(
+            "…up <b>mercury</b> stripped, whatever…".replace("<b>", "").replace("</b>", ""),
+            stripSnippetHtml("up <span class=\"searchmatch\">mercury</span> stripped, whatever"),
+        )
+    }
+
+    @Test
+    fun `a snippet that starts a sentence or already has an ellipsis is left alone`() {
+        assertEquals("Mercury is an element.", stripSnippetHtml("Mercury is an element."))
+        assertEquals("…already marked.", stripSnippetHtml("…already marked."))
+        assertEquals("1990 was a year.", stripSnippetHtml("1990 was a year."))
     }
 }

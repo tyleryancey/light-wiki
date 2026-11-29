@@ -63,6 +63,20 @@ class WikiDataTest {
     }
 
     @Test
+    fun `allowlist admits the thumbnail and map hosts Wikipedia serves since autumn 2026`() {
+        WikiHosts.assertAllowed("https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a5/X.jpg/500px-X.jpg")
+        WikiHosts.assertAllowed("https://maps.wikimedia.org/img/osm-intl,13,37.8,-122.4,250x200.png?lang=en")
+        assertFailsWith<IllegalArgumentException> { WikiHosts.assertAllowed("https://commons.wikimedia.org/wiki/File:X.jpg") }
+        assertFailsWith<IllegalArgumentException> { WikiHosts.assertAllowed("https://thumb.wikimedia.org.evil.com/x.jpg") }
+        assertFailsWith<IllegalArgumentException> { WikiHosts.assertAllowed("https://wikimedia.org/api/rest_v1/media/math/render/svg/abc") }
+        assertEquals(
+            setOf("en.wikipedia.org", "upload.wikimedia.org", "thumb.wikimedia.org", "maps.wikimedia.org"),
+            WikiHosts.ALLOWED,
+            "the allowlist is an enumerated set of exactly four Wikimedia hosts",
+        )
+    }
+
+    @Test
     fun `explicit port is refused`() {
         // Image src comes verbatim from page HTML, so the URL shape is
         // editor-controlled — the host check alone is not the whole claim.
@@ -113,7 +127,7 @@ class WikiDataTest {
     fun `search strips snippet html and appends truncation ellipsis`() = runBlocking {
         val repo = WikiRepository(FakeApi())
         val results = repo.search("mercury")
-        assertEquals(listOf(SearchResult("Mercury", "liquid metal at room…")), results)
+        assertEquals(listOf(SearchResult("Mercury", "…liquid metal at room…")), results)
     }
 
     @Test
