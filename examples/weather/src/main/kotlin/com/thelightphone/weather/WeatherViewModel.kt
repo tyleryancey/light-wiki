@@ -1,5 +1,6 @@
 package com.thelightphone.weather
 
+import android.view.KeyEvent
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -7,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SimpleLightScreen
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
@@ -14,11 +16,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 sealed class WeatherScreenMode {
+    /** asking for a location: the editor is open over this, or about to reopen after an error */
     data object LocationInput : WeatherScreenMode()
     data class LocationSearchResults(
         val query: String,
         val results: List<GeocodingResult>,
     ) : WeatherScreenMode()
+
     data class Loading(val message: String) : WeatherScreenMode()
     data class Settings(val locationName: String) : WeatherScreenMode()
     data object Attribution : WeatherScreenMode()
@@ -43,10 +47,12 @@ sealed class WeatherScreenMode {
 data class WeatherUiState(
     val mode: WeatherScreenMode = WeatherScreenMode.Loading(FETCHING_WEATHER_MESSAGE),
     val canCancelLocationInput: Boolean = false,
-    val locationInputSession: Int = 0,
     val temperatureUnit: TemperatureUnit = TemperatureUnit.Celsius,
     val errorModal: String? = null,
 )
+
+/** open the location editor with [query] in it */
+data class LocationInputRequest(val query: String, val canCancel: Boolean)
 
 private enum class LocationInputSource {
     Initial,
@@ -70,6 +76,15 @@ class WeatherViewModel(
     private val _uiState = MutableStateFlow(WeatherUiState())
     val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
 
+    // buffered, so a request made while the screen is away (e.g. under the editor) isn't lost
+    private val _locationInputRequests = Channel<LocationInputRequest>(Channel.CONFLATED)
+    val locationInputRequests: Flow<LocationInputRequest> = _locationInputRequests.receiveAsFlow()
+
+    // what the user last searched for, to put back in the editor when it reopens
+    private var locationQueryDraft: String = ""
+    // the editor reopens once the error modal over it is dismissed
+    private var reopenLocationInputOnDismiss = false
+
     private var lastSelectedDayIndex: Int = 0
     private var savedLocationQuery: String = ""
     private var cachedLocationName: String = ""
@@ -85,31 +100,44 @@ class WeatherViewModel(
     private fun settingsMode(): WeatherScreenMode.Settings =
         WeatherScreenMode.Settings(cachedLocationName)
 
-    private fun WeatherUiState.openLocationInput(
-        canCancel: Boolean = canCancelLocationInput,
-    ): WeatherUiState = copy(
-        mode = WeatherScreenMode.LocationInput,
-        canCancelLocationInput = canCancel,
-        locationInputSession = locationInputSession + 1,
-        errorModal = null,
-    )
-
-    private suspend fun updateState(transform: (WeatherUiState) -> WeatherUiState) {
-        withContext(Dispatchers.Main) {
-            _uiState.update(transform)
-        }
-    }
-
-    private suspend fun setState(state: WeatherUiState) {
-        withContext(Dispatchers.Main) {
-            _uiState.value = state
-        }
-    }
-
-    private suspend fun showLocationInputError(message: String) {
+    private fun openLocationInput(
+        canCancel: Boolean = _uiState.value.canCancelLocationInput,
+        errorMessage: String? = null,
+    ) {
         updateState {
-            it.openLocationInput(canCancel = it.canCancelLocationInput).copy(errorModal = message)
+            it.copy(
+                mode = WeatherScreenMode.LocationInput,
+                canCancelLocationInput = canCancel,
+                errorModal = errorMessage,
+            )
         }
+        if (errorMessage != null) {
+            reopenLocationInputOnDismiss = true
+        } else {
+            requestLocationInput()
+        }
+    }
+
+    private fun requestLocationInput() {
+        reopenLocationInputOnDismiss = false
+        // coming back from the editor (keyboard app or editor screen) shows this screen again,
+        // which mustn't refresh the old forecast over the search
+        skipRefreshOnNextScreenShow = true
+        _locationInputRequests.trySend(
+            LocationInputRequest(locationQueryDraft, _uiState.value.canCancelLocationInput),
+        )
+    }
+
+    private fun updateState(transform: (WeatherUiState) -> WeatherUiState) {
+        _uiState.update(transform)
+    }
+
+    private fun setState(state: WeatherUiState) {
+        _uiState.value = state
+    }
+
+    private fun showLocationInputError(message: String) {
+        openLocationInput(errorMessage = message)
     }
 
     private suspend fun showApiFailure(error: Throwable? = null) {
@@ -149,6 +177,14 @@ class WeatherViewModel(
         }
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        // volume clicks are going to foreground LightOS quickly, don't need to refresh when we're back
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            skipRefreshOnNextScreenShow = true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     private var skipRefreshOnNextScreenShow = true
 
     private fun resetToTodayView() {
@@ -158,6 +194,7 @@ class WeatherViewModel(
             is WeatherScreenMode.Weather -> {
                 _uiState.value = state.copy(mode = mode.copy(selectedDayIndex = 0))
             }
+
             is WeatherScreenMode.Hourly -> {
                 _uiState.value = state.copy(
                     mode = WeatherScreenMode.Weather(
@@ -167,10 +204,11 @@ class WeatherViewModel(
                     ),
                 )
             }
+
             is WeatherScreenMode.Weekly,
             is WeatherScreenMode.Settings,
             is WeatherScreenMode.Attribution,
-            is WeatherScreenMode.LocationSearchResults -> restoreWeatherScreen(selectedDayIndex = 0)
+            is WeatherScreenMode.LocationSearchResults -> restoreWeatherScreen(dayIndexOverride = 0)
             else -> Unit
         }
     }
@@ -186,7 +224,7 @@ class WeatherViewModel(
         updateState { it.copy(temperatureUnit = unit) }
 
         if (query == null || locationName == null || lat == null || lon == null) {
-            updateState { it.copy(temperatureUnit = unit).openLocationInput(canCancel = false) }
+            openLocationInput(canCancel = false)
             return
         }
 
@@ -209,10 +247,11 @@ class WeatherViewModel(
         )
     }
 
-    fun submitLocation(rawQuery: CharSequence) {
-        val query = rawQuery.toString().trim()
+    fun submitLocation(rawQuery: String) {
+        locationQueryDraft = rawQuery
+        val query = rawQuery.trim()
         if (query.isEmpty()) {
-            _uiState.update { it.copy(errorModal = "Please enter a location.") }
+            showLocationInputError("Please enter a location.")
             return
         }
 
@@ -261,7 +300,7 @@ class WeatherViewModel(
     }
 
     fun cancelLocationSearchResults() {
-        _uiState.update { it.openLocationInput(canCancel = it.canCancelLocationInput) }
+        openLocationInput()
     }
 
     private suspend fun refreshForecast(
@@ -276,7 +315,7 @@ class WeatherViewModel(
         awaitMinimumLoading(loadingStartedAt)
         forecastResult.fold(
             onSuccess = { forecast ->
-                try {
+                runCatching {
                     dataStore.edit { prefs ->
                         prefs[WeatherPreferences.LOCATION_QUERY] = query
                         prefs[WeatherPreferences.LOCATION_NAME] = locationName
@@ -284,7 +323,6 @@ class WeatherViewModel(
                         prefs[WeatherPreferences.LONGITUDE] = longitude.toString()
                         prefs[WeatherPreferences.FORECAST_JSON] = json.encodeToString(forecast)
                     }
-                } catch (_: Exception) {
                 }
                 savedLocationQuery = query
                 cachedLocationName = locationName
@@ -306,7 +344,7 @@ class WeatherViewModel(
         )
     }
 
-    private suspend fun beginLoading(message: String): Instant {
+    private fun beginLoading(message: String): Instant {
         updateState {
             it.copy(
                 mode = WeatherScreenMode.Loading(message),
@@ -391,7 +429,7 @@ class WeatherViewModel(
         val weekly = state.mode as? WeatherScreenMode.Weekly ?: return
         if (index < 0 || index >= weekly.days.size) return
         lastSelectedDayIndex = index
-        restoreWeatherScreen(selectedDayIndex = index)
+        restoreWeatherScreen(dayIndexOverride = index)
     }
 
     fun openHourly() {
@@ -419,7 +457,7 @@ class WeatherViewModel(
         lastSelectedDayIndex = 0
         when (_uiState.value.mode) {
             is WeatherScreenMode.Hourly -> closeHourly()
-            else -> restoreWeatherScreen(selectedDayIndex = 0)
+            else -> restoreWeatherScreen(dayIndexOverride = 0)
         }
     }
 
@@ -433,7 +471,7 @@ class WeatherViewModel(
 
     fun openLocationFromSettings() {
         locationInputSource = LocationInputSource.Settings
-        _uiState.update { it.openLocationInput(canCancel = true) }
+        openLocationInput(canCancel = true)
     }
 
     fun toggleTemperatureUnit() {
@@ -446,6 +484,7 @@ class WeatherViewModel(
         }
     }
 
+    /** the user backed out of the editor */
     fun cancelLocationInput() {
         if (!_uiState.value.canCancelLocationInput) return
         when (locationInputSource) {
@@ -453,6 +492,7 @@ class WeatherViewModel(
                 locationInputSource = LocationInputSource.Initial
                 _uiState.update { it.copy(mode = settingsMode()) }
             }
+
             LocationInputSource.Initial -> {
                 viewModelScope.launch(Dispatchers.IO) {
                     restoreSavedWeather()
@@ -461,28 +501,28 @@ class WeatherViewModel(
         }
     }
 
-    private fun restoreWeatherScreen(selectedDayIndex: Int? = null) {
+    private fun restoreWeatherScreen(dayIndexOverride: Int? = null) {
         val state = _uiState.value
         val weather = state.mode as? WeatherScreenMode.Weather
         if (weather != null) return
-        val weekly = state.mode as? WeatherScreenMode.Weekly
-        val hourly = state.mode as? WeatherScreenMode.Hourly
+        val selectedDayIndex = dayIndexOverride ?: when(val snapshot = state.mode) {
+            is WeatherScreenMode.Weekly -> snapshot.selectedDayIndex
+            else -> lastSelectedDayIndex
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val prefs = dataStore.data.first()
                 val locationName = prefs[WeatherPreferences.LOCATION_NAME] ?: return@runCatching
                 val forecastJson = prefs[WeatherPreferences.FORECAST_JSON] ?: return@runCatching
                 val forecast = runCatching { json.decodeFromString<StoredForecast>(forecastJson) }.getOrNull()
-                    ?: return@runCatching
+                        ?: return@runCatching
                 updateState {
                     it.copy(
                         mode = WeatherScreenMode.Weather(
                             locationName = locationName,
                             forecast = forecast,
                             selectedDayIndex = selectedDayIndex
-                                ?: weekly?.selectedDayIndex
-                                ?: lastSelectedDayIndex,
-                        ),
+                        )
                     )
                 }
             }
@@ -526,6 +566,9 @@ class WeatherViewModel(
 
     fun dismissError() {
         _uiState.update { it.copy(errorModal = null) }
+        if (reopenLocationInputOnDismiss && _uiState.value.mode == WeatherScreenMode.LocationInput) {
+            requestLocationInput()
+        }
     }
 
     override fun onCleared() {

@@ -29,6 +29,7 @@ out/
 bin/
 !**/src/main/**/bin/
 !**/src/test/**/bin/
+!/builder/bin/
 
 ### NetBeans ###
 /nbproject/private/
@@ -54,3 +55,6 @@ __pycache__/
 ### Superpowers (agent workflow artifacts — not project docs, keep out of this public repo) ###
 docs/superpowers/
 .superpowers/
+
+### Signing keys ###
+/signer/keys/
