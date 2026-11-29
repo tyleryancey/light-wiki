@@ -35,15 +35,21 @@ object MathLayout {
         if (natural <= available || natural <= 0f || available <= 0f) 1f
         else max(MIN_DISPLAY_SCALE, available / natural)
 
-    /** True when every element of [math] is one this layout draws. */
+    /**
+     * True when [layout] draws [math]: every element is one this layout
+     * knows, fractions and roots have both their parts, and nothing nests
+     * deeper than the layout goes. Extraction asks this, so a formula it
+     * keeps never fails at draw time.
+     */
     fun supports(math: Element): Boolean {
-        val stack = ArrayDeque<Element>()
-        stack.addLast(math)
+        val stack = ArrayDeque<Pair<Element, Int>>()
+        stack.addLast(math to 0)
         while (stack.isNotEmpty()) {
-            val el = stack.removeLast()
+            val (el, depth) = stack.removeLast()
             if (el.name in SKIP_SUBTREE) continue
-            if (!supported(el)) return false
-            for (c in el.children) if (c is Element) stack.addLast(c)
+            if (depth > MAX_DEPTH || !supported(el)) return false
+            if (el.name in TWO_PART && el.elementChildren().size != 2) return false
+            for (c in el.children) if (c is Element) stack.addLast(c to depth + 1)
         }
         return true
     }
@@ -1219,6 +1225,9 @@ object MathLayout {
         "menclose", "mfenced",
     )
     private val SKIP_SUBTREE = setOf("annotation", "annotation-xml")
+
+    /** Elements drawn from exactly two children: numerator and denominator, radicand and index. */
+    private val TWO_PART = setOf("mfrac", "mroot")
     private val FORCED_BREAKS = setOf("newline", "indentingnewline")
     private val ALWAYS_2D = setOf(
         "mfrac", "msqrt", "mroot", "mtable", "mtr", "mtd", "mlabeledtr", "menclose", "mmultiscripts",

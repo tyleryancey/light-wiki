@@ -139,9 +139,9 @@ object Omissions {
         return when (kind) {
             OmissionKind.SECTION -> {
                 val names = group.map { it.label }.filter { it.isNotBlank() }
-                when (names.size) {
-                    0 -> counted("A section", "sections")
-                    1 -> "The ${names[0]} section isn't $TAIL"
+                when {
+                    names.size != n -> counted("A section", "sections")
+                    n == 1 -> "The ${names[0]} section isn't $TAIL"
                     else -> "The ${names.dropLast(1).joinToString(", ")} and ${names.last()} sections aren't $TAIL"
                 }
             }

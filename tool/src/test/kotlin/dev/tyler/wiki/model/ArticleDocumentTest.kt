@@ -735,7 +735,67 @@ class ArticleDocumentTest {
         assertNull((extract("<dl><dd>$emc2</dd></dl>").blocks.single() as Block.Equation).label)
     }
 
+    // --- Display math outside paragraphs ---
+
+    /** One step of the Gauss–Legendre iteration, as the Pi article quotes it. */
+    private val gaussLegendre =
+        """<math display="block"><mrow><msub><mi>a</mi><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo>""" +
+            """<mfrac><mrow><msub><mi>a</mi><mi>n</mi></msub><mo>+</mo><msub><mi>b</mi><mi>n</mi></msub></mrow><mn>2</mn></mfrac></mrow></math>"""
+
+    @Test
+    fun `display math in a blockquote keeps its display layout`() {
+        val doc = extract("<blockquote><p>Iterate:</p>$gaussLegendre</blockquote>")
+        val formula = (doc.blocks.single() as Block.Blockquote).spans.mapNotNull { it.formula }.single()
+        assertTrue(formula.display)
+    }
+
+    @Test
+    fun `display math in a list item keeps its display layout`() {
+        val doc = extract("<ul><li>Then $gaussLegendre until done.</li></ul>")
+        val formula = (doc.blocks.single() as Block.ListBlock).items.single().spans.mapNotNull { it.formula }.single()
+        assertTrue(formula.display)
+    }
+
+    @Test
+    fun `stacked inline math stays inline`() {
+        val doc = extract("<p>Here ${gaussLegendre.replace(" display=\"block\"", "")} holds.</p>")
+        val formula = (doc.blocks.single() as Block.Paragraph).spans.mapNotNull { it.formula }.single()
+        assertFalse(formula.display)
+    }
+
     // --- What the reader leaves out says so ---
+
+    @Test
+    fun `sections without a name are counted, not lost from the sentence`() {
+        val lines = Omissions.lines(listOf(Omitted(OmissionKind.SECTION, "Notes"), Omitted(OmissionKind.SECTION, "")))
+        assertEquals(listOf("2 sections aren't shown in this reader."), lines)
+    }
+
+    @Test
+    fun `a gallery box with nothing the reader can show leaves a note`() {
+        val doc = extract(
+            """<ul class="gallery"><li class="gallerybox"><div class="thumb"><video width="220" height="124">""" +
+                """<source src="https://upload.wikimedia.org/v.webm"></video></div><div class="gallerytext">Launch</div></li></ul>""",
+        )
+        assertEquals(listOf("A video isn't shown in this reader."), (doc.blocks.single() as Block.Omission).lines)
+    }
+
+    @Test
+    fun `a gallery box holding a sound plays it`() {
+        val doc = extract(
+            """<ul class="gallery"><li class="gallerybox"><div class="thumb"><audio>""" +
+                """<source src="https://upload.wikimedia.org/a.mp3" type="audio/mpeg"></audio></div><div class="gallerytext">Call</div></li></ul>""",
+        )
+        assertTrue(doc.blocks.single() is Block.Audio, doc.blocks.toString())
+    }
+
+    @Test
+    fun `a box dropped from inside a paragraph is noted in place`() {
+        val doc = extract("""<p>See <div class="navbox"><div class="navbox-title">Moons</div></div> here.</p>""")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertEquals("[A navigation box isn't shown in this reader.]", spans.filter { it.muted }.joinToString("") { it.text })
+        assertTrue(spans.last().text.endsWith("here."))
+    }
 
     private fun omission(doc: ArticleDocument): Block.Omission = doc.blocks.filterIsInstance<Block.Omission>().single()
 

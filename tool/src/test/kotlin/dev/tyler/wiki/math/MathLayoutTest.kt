@@ -424,4 +424,25 @@ class MathLayoutTest {
         assertTrue(count > 1500, "fixtures hold $count equations")
         assertEquals(emptyList(), failed, "equations the layout refused")
     }
+
+    // --- supports() answers for layout(): a formula extraction keeps must draw ---
+
+    @Test
+    fun malformedFractionsAndRootsAreNotSupported() {
+        for (inner in listOf("<mfrac><mi>a</mi></mfrac>", "<mroot><mi>a</mi></mroot>", "<mfrac><mi>a</mi><mi>b</mi><mi>c</mi></mfrac>")) {
+            val m = math(inner)
+            assertNull(MathLayout.layout(m, size, metrics), inner)
+            assertFalse(MathLayout.supports(m), "supports() must agree with layout(): $inner")
+        }
+    }
+
+    @Test
+    fun nestingDeeperThanTheLayoutGoesIsNotSupported() {
+        val deep = math("<mrow>".repeat(80) + "<mi>x</mi>" + "</mrow>".repeat(80))
+        assertNull(MathLayout.layout(deep, size, metrics))
+        assertFalse(MathLayout.supports(deep), "supports() must agree with layout() on depth")
+        val shallow = math("<mrow>".repeat(20) + "<mi>x</mi>" + "</mrow>".repeat(20))
+        assertTrue(MathLayout.supports(shallow))
+        assertNotNull(MathLayout.layout(shallow, size, metrics))
+    }
 }

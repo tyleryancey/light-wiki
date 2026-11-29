@@ -20,7 +20,11 @@ it cannot play each leave a note where they were (§1, §2, §9). Hatnotes and
 message boxes are shown; `<pre>`, `<hr>` and paragraph line breaks are kept.
 §11 lists what still does not draw exactly. Later the same day, inline
 maintenance tags ("[citation needed]") came back as muted superscripts (§2)
-and `{{NumBlk}}` equations keep their numbers at the right (§11).
+and `{{NumBlk}}` equations keep their numbers at the right (§11). After the
+fresh-context review: a gallery picture the reader cannot show, and a box
+dropped from inside running text, leave a note too (a bracketed aside in
+the text); display equations inside quotes and list items get display
+layout (§11).
 
 - **§1–§4, §7–§8 are code-enforced** (auditable against the cited location).
 - **§5–§6 are structurally enforced** — the WebView-era enforcement points
@@ -360,7 +364,14 @@ Honest limits of the 2D layout, so nobody has to rediscover them:
 - **Table spans are ignored** (`columnspan`/`rowspan` in MathML, from
   `\multicolumn`), and `mlabeledtr` labels sit at the right.
 - **No line breaking inside a formula.** Display math shrinks to 70% and
-  scrolls; an inline formula wider than the line is scaled to fit.
+  scrolls; an inline formula wider than the line is scaled to fit. A
+  display equation inside a quote or a list item stands on its own line at
+  the text's size and follows the same shrink-then-scroll rule.
+- **What extraction keeps, the layout draws:** `MathLayout.supports` also
+  refuses a fraction or root without its two parts and nesting deeper than
+  64 levels, so those become notes at extraction rather than failing on
+  screen. Should a draw still fail, the note keeps the equation's number,
+  and inline it is the muted "[equation not shown]".
 - **Color is gray:** `mathcolor` terms are muted, like every color here.
 - **Equation numbers** are kept only where `{{NumBlk}}` sets them: the
   last cell without math becomes the number at the right of the equation,

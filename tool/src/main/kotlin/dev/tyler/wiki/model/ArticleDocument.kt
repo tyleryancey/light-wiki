@@ -259,7 +259,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                 MathLinear.spans(math, bold)?.let { spans -> return spans.map { it.copy(math = true) } }
             }
             val reading = MathLinear.reading(math)
-            return listOf(InlineSpan(reading, formula = Formula(math, display = false, text = reading)))
+            return listOf(InlineSpan(reading, formula = Formula(math, display = MathLinear.isDisplay(math), text = reading)))
         }
 
         /**
@@ -360,15 +360,20 @@ data class ArticleDocument(val blocks: List<Block>) {
         private fun extractFigure(figure: Element, out: MutableList<Block>) {
             val caption = HtmlNodes.findFirst(figure) { it.name == "figcaption" }
                 ?.let { inlineText(it).takeIf(String::isNotEmpty) }
-            HtmlNodes.findFirst(figure) { it.name == "audio" }?.let { audio ->
+            mediaOrNote(figure, caption, out)
+        }
+
+        /** What [root] shows — a sound, a picture, a video still — or a note saying what was there. */
+        private fun mediaOrNote(root: Element, caption: String?, out: MutableList<Block>) {
+            HtmlNodes.findFirst(root) { it.name == "audio" }?.let { audio ->
                 out.add(extractAudio(audio, caption) ?: note(OmissionKind.AUDIO))
                 return
             }
-            val media = mediaFigure(figure, caption)
+            val media = mediaFigure(root, caption)
             when {
                 media != null -> out.add(media)
-                HtmlNodes.findFirst(figure) { it.name == "video" } != null -> out.add(note(OmissionKind.VIDEO))
-                hasVisibleContent(figure) -> out.add(note(OmissionKind.OTHER, "figure"))
+                HtmlNodes.findFirst(root) { it.name == "video" } != null -> out.add(note(OmissionKind.VIDEO))
+                hasVisibleContent(root) -> out.add(note(OmissionKind.OTHER, "figure"))
             }
         }
 
@@ -409,7 +414,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                 val thumb = HtmlNodes.findFirst(child) { "thumb" in it.classes } ?: continue
                 val caption = HtmlNodes.findFirst(child) { "gallerytext" in it.classes }
                     ?.let { inlineText(it).takeIf(String::isNotEmpty) }
-                mediaFigure(thumb, caption)?.let(out::add)
+                mediaOrNote(thumb, caption, out)
             }
         }
 
@@ -662,19 +667,29 @@ data class ArticleDocument(val blocks: List<Block>) {
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
                             n.name == "math" -> pieces.addAll(inlineMath(n, frame.bold))
+                            n.name == ArticlePipeline.OMITTED -> {
+                                val line = (omissionOf(n) as Block.Omission).lines.joinToString(" ")
+                                pieces.add(InlineSpan("[$line]", italic = true, muted = true))
+                            }
                             n.name == "img" || n.name == "audio" || n.name == "video" -> {}
                             n.name == "br" -> {
                                 val newLine = breaks || (lineBreaks && !frame.inSpan)
-                                pieces.add(InlineSpan(if (newLine) "$LINE" else " ", frame.bold, frame.italic))
+                                pieces.add(
+                                    InlineSpan(if (newLine) "$LINE" else " ", frame.bold, frame.italic, muted = frame.muted, math = frame.math),
+                                )
                             }
                             (n.name == "ul" || n.name == "ol") && (excludeNestedLists || "gallery" in n.classes) -> {}
                             breaks && (n.name == "ul" || n.name == "ol") -> {
                                 val items = n.children.filterIsInstance<Element>().filter { it.name == "li" }
                                 val separator = if (hlist) " · " else "$LINE"
                                 for (j in items.indices.reversed()) {
-                                    stack.addLast(Frame(items[j], frame.bold, frame.italic, frame.script, hlist))
+                                    stack.addLast(
+                                        Frame(items[j], frame.bold, frame.italic, frame.script, hlist, frame.inSpan, frame.math, frame.muted),
+                                    )
                                     if (j > 0) {
-                                        stack.addLast(Frame(TextNode(separator), frame.bold, frame.italic, Script.NONE, hlist))
+                                        stack.addLast(
+                                            Frame(TextNode(separator), frame.bold, frame.italic, Script.NONE, hlist, frame.inSpan, frame.math, frame.muted),
+                                        )
                                     }
                                 }
                                 if (!hlist) pieces.add(InlineSpan("$LINE"))

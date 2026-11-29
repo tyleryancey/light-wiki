@@ -8,10 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,7 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -67,6 +67,7 @@ import dev.tyler.wiki.math.MathBox
 import dev.tyler.wiki.math.MathLayout
 import dev.tyler.wiki.model.Block
 import dev.tyler.wiki.model.FigureKind
+import dev.tyler.wiki.model.Formula
 import dev.tyler.wiki.model.InfoboxEntry
 import dev.tyler.wiki.model.InlineSpan
 import dev.tyler.wiki.model.ListItem
@@ -210,9 +211,10 @@ private fun annotated(spans: List<InlineSpan>): AnnotatedString {
 private fun formulaSlot(index: Int) = "formula$index"
 
 /**
- * Styled spans as one Text; any drawn formulas sit in the line at the text's
- * own size, their baseline on the text's baseline, shrunk only if a formula
- * is wider than the line.
+ * Styled spans as text. Inline formulas sit in the line at the text's own
+ * size, their baseline on the text's baseline, shrunk only if wider than the
+ * line; display formulas (in a quote or a list item) stand on lines of their
+ * own and follow the display rules ([RichSegments]).
  */
 @Composable
 private fun RichText(
@@ -225,6 +227,50 @@ private fun RichText(
         Text(text = annotated(spans), style = style, modifier = modifier, textAlign = textAlign)
         return
     }
+    if (spans.none { it.formula?.display == true }) {
+        InlineRichText(spans, style, modifier, textAlign)
+        return
+    }
+    val density = LocalDensity.current
+    val gap = with(density) { (style.fontSize.toPx() * ArticleTypography.EQUATION_SPACING_EM).toDp() }
+    Column(modifier = modifier) {
+        for (segment in remember(spans) { RichSegments.split(spans) }) {
+            when (segment) {
+                is RichSegments.Segment.Text -> InlineRichText(segment.spans, style, Modifier.fillMaxWidth(), textAlign)
+                is RichSegments.Segment.Display -> DisplayFormula(segment.formula, style, Modifier.padding(vertical = gap))
+            }
+        }
+    }
+}
+
+/** A display formula inside running text, at the text's size: shrink to 70%, then scroll. */
+@Composable
+private fun DisplayFormula(formula: Formula, style: TextStyle, modifier: Modifier) {
+    val sizePx = with(LocalDensity.current) { style.fontSize.toPx() }
+    val box = remember(formula, sizePx) { MathLayout.layout(formula.element, sizePx, PaintMetrics, display = true) }
+    if (box == null) {
+        Text(
+            text = Notices.INLINE_EQUATION,
+            style = style.copy(color = LightThemeTokens.colors.contentSecondary, fontStyle = FontStyle.Italic),
+            modifier = modifier,
+        )
+        return
+    }
+    EquationBody(box, formula.text, modifier.fillMaxWidth())
+}
+
+/**
+ * Spans in one Text with drawn formulas as inline content. Measures its own
+ * width with BoxWithConstraints — a SubcomposeLayout, which cannot answer
+ * intrinsic-size queries, so no parent here may ask for them.
+ */
+@Composable
+private fun InlineRichText(
+    spans: List<InlineSpan>,
+    style: TextStyle,
+    modifier: Modifier,
+    textAlign: TextAlign?,
+) {
     BoxWithConstraints(modifier = modifier) {
         val inline = inlineFormulas(spans, style, constraints.maxWidth.toFloat())
         Text(text = annotated(spans), style = style, inlineContent = inline, textAlign = textAlign)
@@ -235,6 +281,7 @@ private fun RichText(
 private fun inlineFormulas(spans: List<InlineSpan>, style: TextStyle, maxWidth: Float): Map<String, InlineTextContent> {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    val noteColor = LightThemeTokens.colors.contentSecondary
     val sizePx = with(density) { style.fontSize.toPx() }
     // Placeholders center on the text's own center: half the font's ascent
     // plus descent above the baseline. Measured without the paragraph's line
@@ -251,10 +298,15 @@ private fun inlineFormulas(spans: List<InlineSpan>, style: TextStyle, maxWidth: 
         val formula = span.formula ?: return@forEachIndexed
         val box = boxes[i]
         if (box == null) {
-            val w = measurer.measure(span.text, style).size.width.toFloat()
+            val noteStyle = style.copy(
+                color = noteColor,
+                fontStyle = FontStyle.Italic,
+                lineHeight = TextUnit.Unspecified,
+            )
+            val w = measurer.measure(Notices.INLINE_EQUATION, noteStyle).size.width.toFloat()
             out[formulaSlot(i)] = InlineTextContent(
                 Placeholder(with(density) { w.toSp() }, style.fontSize, PlaceholderVerticalAlign.TextCenter),
-            ) { Text(text = span.text, style = style) }
+            ) { Text(text = Notices.INLINE_EQUATION, style = noteStyle, maxLines = 1) }
             return@forEachIndexed
         }
         val scale = if (box.width > maxWidth && maxWidth > 0f) maxWidth / box.width else 1f
@@ -360,7 +412,7 @@ private fun EquationView(block: Block.Equation, scalePercent: Int) {
         MathLayout.layout(block.formula.element, sizePx, PaintMetrics, display = true)
     }
     if (box == null) {
-        NoticeView(Notices.EQUATION, scalePercent)
+        NoticeView(listOfNotNull(Notices.EQUATION, block.label).joinToString(" "), scalePercent)
         return
     }
     val body = bodySize(scalePercent)
@@ -374,7 +426,7 @@ private fun EquationView(block: Block.Equation, scalePercent: Int) {
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        EquationBody(block, box, Modifier.weight(1f))
+        EquationBody(box, block.formula.text, Modifier.weight(1f))
         // The number stays put at the right, outside the sideways scroll, as the page sets it.
         block.label?.let { label ->
             Text(
@@ -389,7 +441,7 @@ private fun EquationView(block: Block.Equation, scalePercent: Int) {
 
 /** The drawn formula: centered when it fits (after shrinking to [MathLayout.MIN_DISPLAY_SCALE]), else scrolled sideways. */
 @Composable
-private fun EquationBody(block: Block.Equation, box: MathBox, modifier: Modifier) {
+private fun EquationBody(box: MathBox, description: String, modifier: Modifier) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier = modifier) {
         val available = constraints.maxWidth.toFloat()
@@ -397,7 +449,7 @@ private fun EquationBody(block: Block.Equation, box: MathBox, modifier: Modifier
         val w = box.width * scale
         val canvas = Modifier
             .size(with(density) { w.toDp() }, with(density) { (box.height * scale).toDp() })
-            .semantics { contentDescription = block.formula.text }
+            .semantics { contentDescription = description }
         if (w <= available) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 MathCanvas(box, scale, box.ascent * scale, canvas)
@@ -484,26 +536,22 @@ private fun OmissionView(block: Block.Omission, scalePercent: Int) {
 @Composable
 private fun BlockquoteView(block: Block.Blockquote, scalePercent: Int) {
     val body = bodySize(scalePercent)
-    Row(
+    // The May css bar is full-strength ink (`--ink`), not the muted rule color.
+    // Drawn behind the text rather than sized by an IntrinsicSize.Min row: a
+    // quote holding a drawn formula measures through BoxWithConstraints, which
+    // throws on intrinsic queries (it closed the reader on Pi's Gauss–Legendre quote).
+    val ink = LightThemeTokens.colors.content
+    val bar = 0.15f.gridUnitsAsDp()
+    RichText(
+        spans = block.spans,
+        style = bodyStyle(ArticleTypography.BODY_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
             .padding(horizontal = 1f.gridUnitsAsDp())
-            .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp()),
-    ) {
-        // The May css bar is full-strength ink (`--ink`), not the muted rule color.
-        Box(
-            modifier = Modifier
-                .width(0.15f.gridUnitsAsDp())
-                .fillMaxHeight()
-                .background(LightThemeTokens.colors.content),
-        )
-        RichText(
-            spans = block.spans,
-            style = bodyStyle(ArticleTypography.BODY_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
-            modifier = Modifier.padding(start = (body * ArticleTypography.BLOCKQUOTE_INSET_EM).textDp()),
-        )
-    }
+            .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp())
+            .drawBehind { drawRect(ink, size = Size(bar.toPx(), size.height)) }
+            .padding(start = bar + (body * ArticleTypography.BLOCKQUOTE_INSET_EM).textDp()),
+    )
 }
 
 // --- Lists ------------------------------------------------------------------
