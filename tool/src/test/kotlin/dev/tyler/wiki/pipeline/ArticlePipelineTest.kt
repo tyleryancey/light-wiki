@@ -454,6 +454,17 @@ class ArticlePipelineTest {
     }
 
     @Test
+    fun `coordinates print once, in the form the page shows`() {
+        val out = process(
+            """<p><span class="geo-inline"><span class="geo-default"><span class="geo-dms"><span class="latitude">37°49′11″N</span> <span class="longitude">122°28′43″W</span></span></span><span class="geo-multi-punct">&#xfeff; / &#xfeff;</span><span class="geo-nondefault"><span class="geo-dec">37.81972°N 122.47861°W</span></span></span></p>""",
+        )
+        val text = flatText(out)
+        assertTrue("37°49′11″N" in text)
+        assertFalse("37.81972" in text, "the hidden decimal copy must not print")
+        assertFalse("/" in text)
+    }
+
+    @Test
     fun `composite notes-and-references headings drop`() {
         for (id in listOf(
             "Notes_and_references", "References_and_notes", "Notes_and_citations",

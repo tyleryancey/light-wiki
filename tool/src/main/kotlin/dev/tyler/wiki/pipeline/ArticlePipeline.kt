@@ -71,6 +71,12 @@ object ArticlePipeline {
         "redirectMsg",
         "sidebar",
         "mw-cite-backlink", // the "^" jump-back link at the head of every kept note
+        // Coordinates print twice (degrees-minutes-seconds, then decimal); the
+        // page's TemplateStyles hide the second copy, and the lexer drops
+        // those styles, so the hiding happens here.
+        "geo-nondefault",
+        "geo-multi-punct",
+        "geo-inline-hidden",
     )
 
     fun process(root: Element): Element =

@@ -370,8 +370,13 @@ data class ArticleDocument(val blocks: List<Block>) {
             val caption = HtmlNodes.findFirst(tr) { "infobox-caption" in it.classes }
                 ?.let { inlineText(it).takeIf(String::isNotEmpty) }
             val marker = HtmlNodes.findFirst(tr) { "od" in it.classes }?.let { markerOf(it.attrs["style"]) }
-            return figureOf(img, caption, marker)
+            val figure = figureOf(img, caption, marker) ?: return null
+            // A Kartographer caption calls the map interactive; here it is a still picture.
+            return if (figure.kind == FigureKind.MAP) figure.copy(caption = figure.caption?.let(::stillMapCaption)) else figure
         }
+
+        private fun stillMapCaption(caption: String): String =
+            if (caption.startsWith("Interactive map", ignoreCase = true)) "Map" + caption.substring("Interactive map".length) else caption
 
         private val PERCENT = Regex("""(top|left)\s*:\s*(-?[0-9.]+)%""")
 

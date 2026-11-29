@@ -76,4 +76,18 @@ class TableGridTest {
         assertNotNull(TableGrid.shade(null, "lightgreen"), "bgcolor and color names count")
         assertNotNull(TableGrid.shade("background: rgb(255, 200, 200)", null))
     }
+
+    @Test
+    fun `a column with nothing in it takes no width`() {
+        val grid = TableGrid.expand(
+            listOf(
+                listOf(cell("No."), cell(""), cell("Name")),
+                listOf(cell("1"), cell(""), cell("Washington")),
+            ),
+        )
+        val widths = TableGrid.columnWidths(grid, minPx = 5f, maxPx = 100f) { it.text.length.toFloat() }
+        assertEquals(0f, widths[1], "an image-only column (pictures are not drawn in cells) collapses")
+        val shaded = TableGrid.expand(listOf(listOf(TableCell("", shade = 0.5f), cell("x"))))
+        assertEquals(5f, TableGrid.columnWidths(shaded, minPx = 5f, maxPx = 100f) { 0f }[0], "a shaded swatch column stays")
+    }
 }

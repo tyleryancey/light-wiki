@@ -348,12 +348,13 @@ class ArticleDocumentTest {
             """
             <table class="infobox"><tbody>
               <tr><th>Location</th><td>San Francisco</td></tr>
-              <tr><td class="infobox-full-data" colspan="2"><a class="mw-kartographer-map" href="/wiki/Special:Map"><img src="$src" width="250" height="250"></a></td></tr>
+              <tr><td class="infobox-full-data" colspan="2"><a class="mw-kartographer-map" href="/wiki/Special:Map"><img src="$src" width="250" height="250"></a><div class="infobox-caption">Interactive map of the Golden Gate</div></td></tr>
             </tbody></table>
             """.trimIndent(),
         )
         val figure = doc.figures.single()
         assertEquals(FigureKind.MAP, figure.kind)
+        assertEquals("Map of the Golden Gate", figure.caption, "a still map is not interactive")
         assertEquals(src, figure.src, "the map's own query parameters are not tracking and must survive")
     }
 

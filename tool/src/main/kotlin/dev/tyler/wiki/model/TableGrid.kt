@@ -51,7 +51,7 @@ object TableGrid {
      * Shared column widths: single-column cells set each column's width
      * (clamped to [minPx]..[maxPx]); a spanning cell wider than its columns
      * widens the last column it covers. Only the first [measureRowCap] rows
-     * are measured.
+     * are measured. A column with nothing visible in it collapses to zero.
      */
     fun columnWidths(
         grid: List<List<Slot?>>,
@@ -80,6 +80,15 @@ object TableGrid {
                     if (needed > covered) widths[last] += needed - covered
                 }
             }
+        }
+        // A column nothing visible lives in (typically the portrait column of
+        // a list, since pictures are not drawn in cells) takes no width.
+        for (c in 0 until columns) {
+            val empty = grid.all { row ->
+                val slot = row.getOrNull(c)
+                slot == null || (slot.cell.text.isBlank() && slot.cell.shade == null)
+            }
+            if (empty) widths[c] = 0f
         }
         return widths.toList()
     }
