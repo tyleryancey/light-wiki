@@ -1,5 +1,7 @@
 package dev.tyler.cyclopedia.pipeline
 
+import dev.tyler.cyclopedia.lang.AppendixIds
+import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.parser.HtmlNode
 import dev.tyler.cyclopedia.parser.HtmlNode.Element
 import dev.tyler.cyclopedia.parser.HtmlNode.TextNode
@@ -30,41 +32,6 @@ object ArticlePipeline {
 
     private const val MAX_DEPTH = 256
 
-    private val APPENDIX_IDS = setOf(
-        "See_also",
-        "References",
-        "External_links",
-        "Further_reading",
-        // Measured against this repo's own fixture corpus 2026-07-30, contents
-        // read rather than inferred: Citations (great-wave 92 li / 43 cite;
-        // fourier short-form refs), General_and_cited_sources (27/27),
-        // Works_cited (list-presidents 72/72).
-        // NOT here, deliberately: Notes and Explanatory_notes hold
-        // author-written prose; Sources is a genuine content heading on
-        // river and history articles (Nile#Sources is the headwaters
-        // section); and Bibliography, in v1's drop set, is the works-list
-        // section on biographies (George Orwell's is the subject's own
-        // books) — removed in v1.1. The heading id is the only signal and
-        // the text is the only way to tell apparatus from content, so an
-        // ambiguous id stays out: rendering apparatus is recoverable noise,
-        // deleting content is not.
-        "Citations",
-        "General_and_cited_sources",
-        "Works_cited",
-        // Composite headings (Tyler, 2026-11-28): sections that pool
-        // explanatory notes with the citation list. Mostly apparatus; the
-        // ruling accepts losing the occasional explanatory note in them.
-        // Measured on enwiki 2026-11-28 by heading search: Notes and
-        // references ~21k pages, References and notes ~3.9k, the other four
-        // a few hundred each. Plain Notes/Footnotes stay kept (prose).
-        "Notes_and_references",
-        "References_and_notes",
-        "Notes_and_citations",
-        "Citations_and_notes",
-        "Notes_and_sources",
-        "Sources_and_notes",
-    )
-
     /**
      * Classes whose elements are dropped wholesale (exclusions §2). Galleries
      * left this set when they began extracting as figures; hatnotes and
@@ -92,18 +59,20 @@ object ArticlePipeline {
         "geo-inline-hidden",
     )
 
-    fun process(root: Element): Element =
-        reflowInfobox(fusedLocalPasses(dropAppendixSections(root)))
+    /** [language] is the wiki the page came from: its section names and namespaces differ. */
+    fun process(root: Element, language: WikiLanguage = WikiLanguage.EN): Element =
+        reflowInfobox(fusedLocalPasses(dropAppendixSections(root, language), language))
 
     // --- Pass 1: appendix sections -------------------------------------
 
-    internal fun dropAppendixSections(root: Element): Element =
-        rebuild(root, 0) { el, depth, recurse ->
+    internal fun dropAppendixSections(root: Element, language: WikiLanguage = WikiLanguage.EN): Element {
+        val ids = AppendixIds.forLanguage(language)
+        return rebuild(root, 0) { el, depth, recurse ->
             val kept = ArrayList<HtmlNode>(el.children.size)
             var dropping = false
             for (child in el.children) {
                 if (child is Element && isHeading2Container(child)) {
-                    dropping = isAppendixHeading(child)
+                    dropping = isAppendixHeading(child, ids)
                     if (dropping) {
                         kept.add(marker("section", HtmlNodes.headingOf(child)?.let(::visibleText).orEmpty()))
                         continue
@@ -113,17 +82,18 @@ object ArticlePipeline {
             }
             el.copy(children = kept.map { recurse(it, depth + 1) })
         }
+    }
 
     /** Bare `<h2>` or `<div class="mw-heading…">` wrapping one — a top-level section boundary. */
     private fun isHeading2Container(el: Element): Boolean =
         HtmlNodes.headingOf(el)?.name == "h2"
 
-    private fun isAppendixHeading(container: Element): Boolean {
+    private fun isAppendixHeading(container: Element, ids: Set<String>): Boolean {
         val h2 = HtmlNodes.headingOf(container)?.takeIf { it.name == "h2" } ?: return false
-        if (canonicalHeadingId(h2.attrs["id"]) in APPENDIX_IDS) return true
+        if (canonicalHeadingId(h2.attrs["id"]) in ids) return true
         // Legacy shape: id on a nested <span class="mw-headline">.
         return HtmlNodes.findFirst(h2) {
-            it.name == "span" && "mw-headline" in it.classes && canonicalHeadingId(it.attrs["id"]) in APPENDIX_IDS
+            it.name == "span" && "mw-headline" in it.classes && canonicalHeadingId(it.attrs["id"]) in ids
         } != null
     }
 
@@ -146,14 +116,14 @@ object ArticlePipeline {
     // order — FusionEquivalenceTest holds the fused pass equal to their
     // sequential composition on every fixture article.
 
-    internal fun stripLinks(root: Element): Element =
+    internal fun stripLinks(root: Element, language: WikiLanguage = WikiLanguage.EN): Element =
         rebuild(root, 0) { el, depth, recurse ->
             el.copy(
                 children = el.children.flatMap { child ->
                     when {
                         // Unwrap: the anchor's children take its place.
                         child is Element && child.name == "a" -> (recurse(child, depth + 1) as Element).children
-                        child is Element && isHatnote(child) -> listOf(recurse(keepLinks(child, depth + 1), depth + 1))
+                        child is Element && isHatnote(child) -> listOf(recurse(keepLinks(child, depth + 1, language), depth + 1))
                         else -> listOf(recurse(child, depth + 1))
                     }
                 },
@@ -169,11 +139,11 @@ object ArticlePipeline {
      * anything else (another wiki, a missing page, a help page, this page)
      * stay anchors and unwrap to plain text like every other link.
      */
-    private fun keepLinks(hatnote: Element, depth: Int): Element =
+    private fun keepLinks(hatnote: Element, depth: Int, language: WikiLanguage): Element =
         rebuild(hatnote, depth) { el, d, recurse ->
             el.copy(
                 children = el.children.map { child ->
-                    val target = (child as? Element)?.takeIf { it.name == "a" }?.let(WikiLinks::target)
+                    val target = (child as? Element)?.takeIf { it.name == "a" }?.let { WikiLinks.target(it, language) }
                     val kept = if (target != null) Element(LINK, mapOf("data-title" to target), (child as Element).children) else child
                     recurse(kept, d + 1)
                 },
@@ -320,16 +290,16 @@ object ArticlePipeline {
      * depth-truncated first, so the fused pass can keep an image the
      * sequential chain would have discarded.
      */
-    internal fun fusedLocalPasses(root: Element): Element =
-        root.copy(children = fusedChildren(root.children, 1))
+    internal fun fusedLocalPasses(root: Element, language: WikiLanguage = WikiLanguage.EN): Element =
+        root.copy(children = fusedChildren(root.children, 1, language))
 
-    private fun fusedChildren(children: List<HtmlNode>, depth: Int): List<HtmlNode> {
+    private fun fusedChildren(children: List<HtmlNode>, depth: Int, language: WikiLanguage): List<HtmlNode> {
         val out = ArrayList<HtmlNode>(children.size)
         for (child in children) {
             when {
                 child !is Element -> out.add(child)
                 child.name == "a" -> {
-                    if (depth <= MAX_DEPTH) out.addAll(fusedChildren(child.children, depth + 1))
+                    if (depth <= MAX_DEPTH) out.addAll(fusedChildren(child.children, depth + 1, language))
                 }
                 child.name == "noscript" -> if (depth <= MAX_DEPTH) {
                     HtmlNodes.findFirst(child) { it.name == "img" }?.let(::fixImg)
@@ -338,10 +308,10 @@ object ArticlePipeline {
                 child.name == "img" -> if (!isClutter(child)) out.add(fixImg(child))
                 isClutter(child) -> omissionFor(child)?.let(out::add)
                 depth > MAX_DEPTH -> out.add(fixMediaAttrs(child).copy(children = emptyList()))
-                isHatnote(child) -> keepLinks(child, depth).let { kept ->
-                    out.add(fixMediaAttrs(kept).copy(children = fusedChildren(kept.children, depth + 1)))
+                isHatnote(child) -> keepLinks(child, depth, language).let { kept ->
+                    out.add(fixMediaAttrs(kept).copy(children = fusedChildren(kept.children, depth + 1, language)))
                 }
-                else -> out.add(fixMediaAttrs(child).copy(children = fusedChildren(child.children, depth + 1)))
+                else -> out.add(fixMediaAttrs(child).copy(children = fusedChildren(child.children, depth + 1, language)))
             }
         }
         return out

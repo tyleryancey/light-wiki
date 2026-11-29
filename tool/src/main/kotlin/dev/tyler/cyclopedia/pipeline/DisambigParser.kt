@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.pipeline
 
+import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.parser.HtmlNode
 import dev.tyler.cyclopedia.parser.HtmlNode.Element
 import dev.tyler.cyclopedia.parser.HtmlNode.TextNode
@@ -38,7 +39,7 @@ object DisambigParser {
         "toc", "tocright", "metadata", "noprint", "thumb", "mw-editsection",
     )
 
-    fun parse(root: Element): List<DisambiguationSection> {
+    fun parse(root: Element, language: WikiLanguage = WikiLanguage.EN): List<DisambiguationSection> {
         val container = HtmlNodes.contentRoot(root)
 
         val sections = ArrayList<DisambiguationSection>()
@@ -62,7 +63,7 @@ object DisambigParser {
                 child.name == "ul" || child.name == "ol" -> {
                     for (li in child.children) {
                         if (li is Element && li.name == "li" && !isNonEntryChrome(li)) {
-                            extractEntry(li)?.let(currentEntries::add)
+                            extractEntry(li, language)?.let(currentEntries::add)
                         }
                     }
                 }
@@ -89,8 +90,8 @@ object DisambigParser {
      * (`new`), and MediaWiki non-article namespaces. Chrome inside the li
      * (e.g. a nested sister-site box) never contributes links.
      */
-    private fun extractEntry(li: Element): DisambiguationEntry? {
-        val link = HtmlNodes.findFirst(li, skip = ::isNonEntryChrome) { it.name == "a" && WikiLinks.isArticleLink(it) }
+    private fun extractEntry(li: Element, language: WikiLanguage): DisambiguationEntry? {
+        val link = HtmlNodes.findFirst(li, skip = ::isNonEntryChrome) { it.name == "a" && WikiLinks.isArticleLink(it, language) }
             ?: return null
 
         val linkText = flatText(link).trim()
