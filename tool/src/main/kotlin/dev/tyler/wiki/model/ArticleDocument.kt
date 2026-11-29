@@ -5,6 +5,7 @@ import dev.tyler.wiki.parser.HtmlNode
 import dev.tyler.wiki.parser.HtmlNode.Element
 import dev.tyler.wiki.parser.HtmlNode.TextNode
 import dev.tyler.wiki.parser.HtmlNodes
+import dev.tyler.wiki.pipeline.ArticlePipeline
 import kotlin.math.roundToInt
 
 /** The parsed, pipeline-cleaned article as an ordered list of blocks. */
@@ -51,7 +52,81 @@ data class ArticleDocument(val blocks: List<Block>) {
             val container = HtmlNodes.contentRoot(root)
             val blocks = ArrayList<Block>()
             extractBlocks(container.children, blocks, 0)
-            return ArticleDocument(blocks)
+            return ArticleDocument(mergeOmissions(blocks))
+        }
+
+        /** Adjacent omissions become one note: "The See also, References and External links sections …". */
+        private fun mergeOmissions(blocks: List<Block>): List<Block> {
+            val out = ArrayList<Block>(blocks.size)
+            for (b in blocks) {
+                val last = out.lastOrNull()
+                if (b is Block.Omission && last is Block.Omission) {
+                    out[out.lastIndex] = Block.Omission(last.items + b.items)
+                } else {
+                    out.add(b)
+                }
+            }
+            return out
+        }
+
+        private fun note(kind: OmissionKind, label: String = ""): Block = Block.Omission(listOf(Omitted(kind, label)))
+
+        /** An [ArticlePipeline.OMITTED] marker as a note. */
+        private fun omissionOf(marker: Element): Block {
+            val kind = when (marker.attrs["data-kind"]) {
+                "section" -> OmissionKind.SECTION
+                "navbox" -> OmissionKind.NAVBOX
+                "sidebar" -> OmissionKind.SIDEBAR
+                "links" -> OmissionKind.LINKS
+                else -> OmissionKind.OTHER
+            }
+            return note(kind, marker.attrs["data-label"].orEmpty())
+        }
+
+        /** Media and elements that show something even without text. */
+        private val VISIBLE_MEDIA = setOf("img", "video", "audio", "svg", "canvas")
+
+        /** Elements that never show anything. */
+        private val INVISIBLE_ELEMENTS = setOf("style", "script", "link", "meta", "template", "noscript", "map")
+
+        /** Whether [el] would have shown readers something: text, or an image, video, or drawing. */
+        private fun hasVisibleContent(el: Element): Boolean {
+            val stack = ArrayDeque<HtmlNode>()
+            stack.addLast(el)
+            while (stack.isNotEmpty()) {
+                when (val n = stack.removeLast()) {
+                    is TextNode -> if (n.text.isNotBlank()) return true
+                    is Element -> {
+                        if (n.name in VISIBLE_MEDIA) return true
+                        if (n.name in INVISIBLE_ELEMENTS || isHidden(n)) continue
+                        n.children.forEach(stack::addLast)
+                    }
+                }
+            }
+            return false
+        }
+
+        /** An article message box as a banner: the issue and its date, without the call to action. */
+        private fun banner(box: Element): Block.Banner? {
+            val text = HtmlNodes.findFirst(box) { "mbox-text-span" in it.classes }
+                ?: HtmlNodes.findFirst(box) { "mbox-text" in it.classes }
+                ?: return null
+            val spans = withLineBreaks(inlineSpans(text.children, breaks = true, skipClasses = BANNER_SKIP))
+            return spans.takeIf { it.isNotEmpty() }?.let { Block.Banner(it) }
+        }
+
+        private val BANNER_SKIP = setOf("hide-when-compact", "mbox-image", "mbox-imageright")
+
+        /** Every text node under [el], whitespace untouched. */
+        private fun rawText(el: Element): String = buildString {
+            val stack = ArrayDeque<HtmlNode>()
+            stack.addLast(el)
+            while (stack.isNotEmpty()) {
+                when (val n = stack.removeLast()) {
+                    is TextNode -> append(n.text)
+                    is Element -> for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
+                }
+            }
         }
 
         private fun extractBlocks(nodes: List<HtmlNode>, out: MutableList<Block>, depth: Int) {
@@ -87,17 +162,30 @@ data class ArticleDocument(val blocks: List<Block>) {
                         if (items.isNotEmpty()) out.add(Block.ListBlock(el.name == "ol", items))
                     }
                     el.name == "blockquote" -> {
-                        val spans = inlineSpans(el.children)
+                        val spans = withLineBreaks(inlineSpans(el.children, lineBreaks = true))
                         if (spans.isNotEmpty()) out.add(Block.Blockquote(spans))
                     }
+                    el.name == ArticlePipeline.OMITTED -> out.add(omissionOf(el))
                     el.name == "figure" -> extractFigure(el, out)
-                    el.name == "audio" -> extractAudio(el, caption = null)?.let(out::add)
+                    el.name == "audio" -> out.add(extractAudio(el, caption = null) ?: note(OmissionKind.AUDIO))
+                    el.name == "video" -> out.add(mediaFigure(el, caption = null) ?: note(OmissionKind.VIDEO))
+                    el.name == "svg" || el.name == "canvas" -> out.add(note(OmissionKind.CHART))
+                    el.name == "pre" -> {
+                        val text = rawText(el).removePrefix("\n").trimEnd()
+                        if (text.isNotBlank()) out.add(Block.Preformatted(text))
+                    }
+                    el.name == "hr" -> out.add(Block.Divider)
+                    el.name == "div" && "timeline-wrapper" in el.classes -> out.add(
+                        HtmlNodes.findFirst(el) { it.name == "img" }?.let { figureOf(it, caption = null) }
+                            ?: note(OmissionKind.TIMELINE),
+                    )
+                    el.name == "table" && "ambox" in el.classes -> banner(el)?.let(out::add)
                     // Numbered-equation tables hold one display equation plus
                     // "(Eq.N)" chrome — the math comes out, the table does not.
                     el.name == "table" && "numblk" in el.classes -> extractMathWithin(el, out)
                     el.name == "table" && "infobox" in el.classes -> extractInfobox(el)?.let(out::add)
                     el.name == "table" -> extractTable(el)?.let(out::add)
-                    el.name == "div" && "hatnote" in el.classes -> {
+                    el.name == "div" && ("hatnote" in el.classes || "dablink" in el.classes) -> {
                         val spans = inlineSpans(el.children)
                         if (spans.isNotEmpty()) out.add(Block.Hatnote(spans))
                     }
@@ -106,7 +194,8 @@ data class ArticleDocument(val blocks: List<Block>) {
                         if (spans.isNotEmpty()) out.add(Block.Paragraph(spans))
                     }
                     el.name in TRANSPARENT_CONTAINERS -> extractBlocks(el.children, out, depth + 1)
-                    // else: unknown block — dropped silently.
+                    // An unknown block that would have shown something is noted, not dropped unannounced.
+                    hasVisibleContent(el) -> out.add(note(OmissionKind.OTHER, el.name))
                 }
             }
             flushRun()
@@ -125,7 +214,7 @@ data class ArticleDocument(val blocks: List<Block>) {
             val segment = ArrayList<HtmlNode>()
             fun flush() {
                 if (segment.isEmpty()) return
-                val spans = inlineSpans(segment)
+                val spans = withLineBreaks(inlineSpans(segment, lineBreaks = true))
                 if (spans.isNotEmpty()) out.add(Block.Paragraph(spans))
                 segment.clear()
             }
@@ -234,15 +323,20 @@ data class ArticleDocument(val blocks: List<Block>) {
             val caption = HtmlNodes.findFirst(figure) { it.name == "figcaption" }
                 ?.let { inlineText(it).takeIf(String::isNotEmpty) }
             HtmlNodes.findFirst(figure) { it.name == "audio" }?.let { audio ->
-                extractAudio(audio, caption)?.let(out::add)
+                out.add(extractAudio(audio, caption) ?: note(OmissionKind.AUDIO))
                 return
             }
-            mediaFigure(figure, caption)?.let(out::add)
+            val media = mediaFigure(figure, caption)
+            when {
+                media != null -> out.add(media)
+                HtmlNodes.findFirst(figure) { it.name == "video" } != null -> out.add(note(OmissionKind.VIDEO))
+                hasVisibleContent(figure) -> out.add(note(OmissionKind.OTHER, "figure"))
+            }
         }
 
         /** The image (or video still, or map) inside [root] as a Figure, or null. */
         private fun mediaFigure(root: Element, caption: String?): Block.Figure? {
-            HtmlNodes.findFirst(root) { it.name == "video" }?.let { video ->
+            (root.takeIf { it.name == "video" } ?: HtmlNodes.findFirst(root) { it.name == "video" })?.let { video ->
                 val poster = video.attrs["poster"]?.takeIf { it.isNotBlank() } ?: return null
                 return Block.Figure(
                     src = poster,
@@ -457,6 +551,8 @@ data class ArticleDocument(val blocks: List<Block>) {
             val italic: Boolean,
             val script: Script,
             val hlist: Boolean,
+            /** Inside a `<span>`: a `<br>` there stacks a template's sub/superscripts, it is not a line break. */
+            val inSpan: Boolean = false,
         )
 
         /** Block-ish elements that start a new line in label/value text. */
@@ -474,6 +570,8 @@ data class ArticleDocument(val blocks: List<Block>) {
             nodes: List<HtmlNode>,
             excludeNestedLists: Boolean = false,
             breaks: Boolean = false,
+            lineBreaks: Boolean = false,
+            skipClasses: Set<String> = emptySet(),
         ): List<InlineSpan> {
             val pieces = ArrayList<InlineSpan>()
             val stack = ArrayDeque<Frame>()
@@ -485,8 +583,9 @@ data class ArticleDocument(val blocks: List<Block>) {
                 italic: Boolean = f.italic,
                 script: Script = f.script,
                 hlist: Boolean = f.hlist,
+                inSpan: Boolean = f.inSpan,
             ) {
-                for (i in children.indices.reversed()) stack.addLast(Frame(children[i], bold, italic, script, hlist))
+                for (i in children.indices.reversed()) stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan))
             }
 
             for (i in nodes.indices.reversed()) {
@@ -501,13 +600,17 @@ data class ArticleDocument(val blocks: List<Block>) {
                         when {
                             // Hidden microformat spans (bday etc.) must not leak as text.
                             isHidden(n) -> {}
+                            skipClasses.isNotEmpty() && n.classes.any { it in skipClasses } -> {}
                             n.name == "b" || n.name == "strong" -> push(n.children, frame, bold = true, hlist = hlist)
                             n.name == "i" || n.name == "em" -> push(n.children, frame, italic = true, hlist = hlist)
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
                             n.name == "math" -> pieces.addAll(inlineMath(n, frame.bold))
                             n.name == "img" || n.name == "audio" || n.name == "video" -> {}
-                            n.name == "br" -> pieces.add(InlineSpan(if (breaks) "$LINE" else " ", frame.bold, frame.italic))
+                            n.name == "br" -> {
+                                val newLine = breaks || (lineBreaks && !frame.inSpan)
+                                pieces.add(InlineSpan(if (newLine) "$LINE" else " ", frame.bold, frame.italic))
+                            }
                             (n.name == "ul" || n.name == "ol") && (excludeNestedLists || "gallery" in n.classes) -> {}
                             breaks && (n.name == "ul" || n.name == "ol") -> {
                                 val items = n.children.filterIsInstance<Element>().filter { it.name == "li" }
@@ -524,7 +627,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                                 if (!hlist) pieces.add(InlineSpan("$LINE"))
                                 push(n.children, frame, hlist = hlist)
                             }
-                            else -> push(n.children, frame, hlist = hlist)
+                            else -> push(n.children, frame, hlist = hlist, inSpan = frame.inSpan || n.name == "span")
                         }
                     }
                 }
@@ -572,6 +675,21 @@ data class ArticleDocument(val blocks: List<Block>) {
         }
 
         private val LINE_RUN = Regex("[ \t]*$LINE[$LINE \t]*")
+
+        /**
+         * Spans whose `<br>` line breaks become `\n`: runs collapse to one
+         * break (a blank line between verses reads as one), never at either end.
+         */
+        private fun withLineBreaks(spans: List<InlineSpan>): List<InlineSpan> {
+            if (spans.none { LINE in it.text }) return spans
+            val out = spans.map { it.copy(text = LINE_RUN.replace(it.text, "$LINE")) }.toMutableList()
+            for (i in 1 until out.size) {
+                if (out[i - 1].text.endsWith(LINE)) out[i] = out[i].copy(text = out[i].text.trimStart(' ', LINE))
+            }
+            out[0] = out[0].copy(text = out[0].text.trimStart(' ', LINE))
+            out[out.lastIndex] = out.last().copy(text = out.last().text.trimEnd(' ', LINE))
+            return out.map { it.copy(text = it.text.replace(LINE, '\n')) }.filter { it.text.isNotEmpty() }
+        }
 
         /**
          * Single trimmed, whitespace-collapsed text of [el]'s inline content.

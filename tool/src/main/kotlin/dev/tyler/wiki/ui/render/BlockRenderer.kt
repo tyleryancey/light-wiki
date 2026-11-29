@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,10 +37,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -46,6 +55,7 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.thelightphone.sdk.ui.LightIcon
@@ -53,6 +63,8 @@ import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import dev.tyler.wiki.math.MathBox
+import dev.tyler.wiki.math.MathLayout
 import dev.tyler.wiki.model.Block
 import dev.tyler.wiki.model.FigureKind
 import dev.tyler.wiki.model.InfoboxEntry
@@ -99,6 +111,10 @@ fun BlockRenderer(
                     is Block.Table -> TableView(block, scalePercent)
                     is Block.Equation -> EquationView(block, scalePercent)
                     is Block.Notice -> NoticeView(block.text, scalePercent)
+                    is Block.Banner -> BannerView(block, scalePercent)
+                    is Block.Preformatted -> PreformattedView(block, scalePercent)
+                    is Block.Divider -> DividerView(scalePercent)
+                    is Block.Omission -> OmissionView(block, scalePercent)
                     is Block.ListBlock -> Unit // expanded into ListRow items by RenderPlan
                 }
                 is RenderPlan.Item.ListRow -> ListRowView(
@@ -157,16 +173,25 @@ private fun bodyStyle(em: Float, scalePercent: Int, lineHeight: Float = ArticleT
 private fun mutedStyle(em: Float, scalePercent: Int): TextStyle =
     bodyStyle(em, scalePercent).copy(color = LightThemeTokens.colors.contentSecondary)
 
-/** Spans → styled text: bold, italic, real super/subscripts, and muted asides. */
+/**
+ * Spans → styled text: bold, italic, real super/subscripts, muted asides,
+ * flat math in the serif face. A drawn formula becomes an inline slot
+ * (`formula<i>`) whose content [RichText] supplies.
+ */
 @Composable
 private fun annotated(spans: List<InlineSpan>): AnnotatedString {
     val muted = LightThemeTokens.colors.contentSecondary
     return buildAnnotatedString {
-        for (span in spans) {
+        spans.forEachIndexed { index, span ->
+            if (span.formula != null) {
+                appendInlineContent(formulaSlot(index), span.text)
+                return@forEachIndexed
+            }
             pushStyle(
                 SpanStyle(
                     fontWeight = if (span.bold) FontWeight.Bold else null,
                     fontStyle = if (span.italic) FontStyle.Italic else null,
+                    fontFamily = if (span.math) FontFamily.Serif else null,
                     color = if (span.muted) muted else androidx.compose.ui.graphics.Color.Unspecified,
                     baselineShift = when (span.script) {
                         Script.SUPER -> BaselineShift.Superscript
@@ -180,6 +205,75 @@ private fun annotated(spans: List<InlineSpan>): AnnotatedString {
             pop()
         }
     }
+}
+
+private fun formulaSlot(index: Int) = "formula$index"
+
+/**
+ * Styled spans as one Text; any drawn formulas sit in the line at the text's
+ * own size, their baseline on the text's baseline, shrunk only if a formula
+ * is wider than the line.
+ */
+@Composable
+private fun RichText(
+    spans: List<InlineSpan>,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null,
+) {
+    if (spans.none { it.formula != null }) {
+        Text(text = annotated(spans), style = style, modifier = modifier, textAlign = textAlign)
+        return
+    }
+    BoxWithConstraints(modifier = modifier) {
+        val inline = inlineFormulas(spans, style, constraints.maxWidth.toFloat())
+        Text(text = annotated(spans), style = style, inlineContent = inline, textAlign = textAlign)
+    }
+}
+
+@Composable
+private fun inlineFormulas(spans: List<InlineSpan>, style: TextStyle, maxWidth: Float): Map<String, InlineTextContent> {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val sizePx = with(density) { style.fontSize.toPx() }
+    // Placeholders center on the text's own center: half the font's ascent
+    // plus descent above the baseline. Measured without the paragraph's line
+    // spacing, which is what the placeholder centers against.
+    val center = remember(style, density) {
+        val r = measurer.measure("x", style.copy(lineHeight = TextUnit.Unspecified))
+        r.firstBaseline - r.size.height / 2f
+    }
+    val boxes: List<MathBox?> = remember(spans, sizePx) {
+        spans.map { span -> span.formula?.let { MathLayout.layout(it.element, sizePx, PaintMetrics, display = false) } }
+    }
+    val out = HashMap<String, InlineTextContent>()
+    spans.forEachIndexed { i, span ->
+        val formula = span.formula ?: return@forEachIndexed
+        val box = boxes[i]
+        if (box == null) {
+            val w = measurer.measure(span.text, style).size.width.toFloat()
+            out[formulaSlot(i)] = InlineTextContent(
+                Placeholder(with(density) { w.toSp() }, style.fontSize, PlaceholderVerticalAlign.TextCenter),
+            ) { Text(text = span.text, style = style) }
+            return@forEachIndexed
+        }
+        val scale = if (box.width > maxWidth && maxWidth > 0f) maxWidth / box.width else 1f
+        val h = 2f * maxOf(box.ascent * scale - center, box.descent * scale + center, 1f)
+        val w = maxOf(box.width * scale, 1f)
+        out[formulaSlot(i)] = InlineTextContent(
+            Placeholder(with(density) { w.toSp() }, with(density) { h.toSp() }, PlaceholderVerticalAlign.TextCenter),
+        ) {
+            MathCanvas(
+                box = box,
+                scale = scale,
+                baseline = h / 2f + center,
+                modifier = Modifier
+                    .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                    .semantics { contentDescription = formula.text },
+            )
+        }
+    }
+    return out
 }
 
 
@@ -216,8 +310,8 @@ private fun HeadingBlock(block: Block.Heading, scalePercent: Int) {
 @Composable
 private fun ParagraphBlock(block: Block.Paragraph, isLead: Boolean, scalePercent: Int) {
     val em = if (isLead) ArticleTypography.LEAD_EM else ArticleTypography.BODY_EM
-    Text(
-        text = annotated(block.spans),
+    RichText(
+        spans = block.spans,
         style = bodyStyle(em, scalePercent),
         modifier = Modifier
             .fillMaxWidth()
@@ -226,11 +320,11 @@ private fun ParagraphBlock(block: Block.Paragraph, isLead: Boolean, scalePercent
     )
 }
 
-/** "Not to be confused with …": a small italic aside that orients and links nowhere. */
+/** "Main article: …", "Not to be confused with …": a small italic aside that orients and links nowhere. */
 @Composable
 private fun HatnoteView(block: Block.Hatnote, scalePercent: Int) {
-    Text(
-        text = annotated(block.spans),
+    RichText(
+        spans = block.spans,
         style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
         modifier = Modifier
             .fillMaxWidth()
@@ -253,18 +347,119 @@ private fun NoticeView(text: String, scalePercent: Int) {
     )
 }
 
-/** A display equation, linearized onto one centered line (it wraps if it must). */
+/**
+ * A display equation, drawn in two dimensions and centered. One wider than
+ * the screen shrinks to [MathLayout.MIN_DISPLAY_SCALE] of its size, then
+ * scrolls sideways rather than shrinking further.
+ */
 @Composable
 private fun EquationView(block: Block.Equation, scalePercent: Int) {
-    Text(
-        text = annotated(block.spans),
-        style = bodyStyle(ArticleTypography.EQUATION_EM, scalePercent),
-        textAlign = TextAlign.Center,
+    val density = LocalDensity.current
+    val sizePx = with(density) { ArticleTypography.spFor(ArticleTypography.EQUATION_EM, scalePercent).sp.toPx() }
+    val box = remember(block.formula, sizePx) {
+        MathLayout.layout(block.formula.element, sizePx, PaintMetrics, display = true)
+    }
+    if (box == null) {
+        NoticeView(Notices.EQUATION, scalePercent)
+        return
+    }
+    val body = bodySize(scalePercent)
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 1f.gridUnitsAsDp())
-            .padding(bottom = (bodySize(scalePercent) * ArticleTypography.PARAGRAPH_SPACING_EM).textDp()),
+            .padding(
+                top = (body * ArticleTypography.EQUATION_SPACING_EM).textDp(),
+                bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp(),
+            ),
+    ) {
+        val available = constraints.maxWidth.toFloat()
+        val scale = MathLayout.displayScale(box.width, available)
+        val w = box.width * scale
+        val canvas = Modifier
+            .size(with(density) { w.toDp() }, with(density) { (box.height * scale).toDp() })
+            .semantics { contentDescription = block.formula.text }
+        if (w <= available) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                MathCanvas(box, scale, box.ascent * scale, canvas)
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                MathCanvas(box, scale, box.ascent * scale, canvas)
+            }
+        }
+    }
+}
+
+/** An article message box ("This article needs additional citations"): framed, muted, unlinked. */
+@Composable
+private fun BannerView(block: Block.Banner, scalePercent: Int) {
+    val body = bodySize(scalePercent)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 1f.gridUnitsAsDp())
+            .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp()),
+    ) {
+        RichText(
+            spans = block.spans,
+            style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.05f.gridUnitsAsDp(), LightThemeTokens.colors.contentSecondary.copy(alpha = 0.5f))
+                .padding(horizontal = 0.5f.gridUnitsAsDp(), vertical = 0.35f.gridUnitsAsDp()),
+        )
+    }
+}
+
+/** Code or verse set in `<pre>`: monospace, lines kept, scrolls sideways rather than rewrapping. */
+@Composable
+private fun PreformattedView(block: Block.Preformatted, scalePercent: Int) {
+    val body = bodySize(scalePercent)
+    Text(
+        text = block.text,
+        style = bodyStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontFamily = FontFamily.Monospace),
+        softWrap = false,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 1f.gridUnitsAsDp())
+            .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp())
+            .horizontalScroll(rememberScrollState()),
     )
+}
+
+@Composable
+private fun DividerView(scalePercent: Int) {
+    val body = bodySize(scalePercent)
+    Hairline(
+        Modifier
+            .padding(horizontal = 1f.gridUnitsAsDp())
+            .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp()),
+    )
+}
+
+/** What the reader leaves out, said where it was: a rule, then one plain line per kind. */
+@Composable
+private fun OmissionView(block: Block.Omission, scalePercent: Int) {
+    val body = bodySize(scalePercent)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 1f.gridUnitsAsDp())
+            .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp()),
+    ) {
+        Hairline()
+        block.lines.forEach { line ->
+            Text(
+                text = line,
+                style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 0.3f.gridUnitsAsDp()),
+            )
+        }
+    }
 }
 
 @Composable
@@ -284,8 +479,8 @@ private fun BlockquoteView(block: Block.Blockquote, scalePercent: Int) {
                 .fillMaxHeight()
                 .background(LightThemeTokens.colors.content),
         )
-        Text(
-            text = annotated(block.spans),
+        RichText(
+            spans = block.spans,
             style = bodyStyle(ArticleTypography.BODY_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
             modifier = Modifier.padding(start = (body * ArticleTypography.BLOCKQUOTE_INSET_EM).textDp()),
         )
@@ -344,8 +539,8 @@ private fun ListItemRow(item: ListItem, marker: String, indentEm: Float, scalePe
             style = bodyStyle(ArticleTypography.BODY_EM, scalePercent),
             modifier = Modifier.widthIn(min = (body * ArticleTypography.MARKER_GUTTER_EM).textDp()),
         )
-        Text(
-            text = annotated(item.spans),
+        RichText(
+            spans = item.spans,
             style = bodyStyle(ArticleTypography.BODY_EM, scalePercent),
         )
     }
