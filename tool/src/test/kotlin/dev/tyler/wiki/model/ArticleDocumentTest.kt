@@ -376,7 +376,7 @@ class ArticleDocumentTest {
     // --- Hatnotes, galleries, media ---
 
     @Test
-    fun `every hatnote survives as a plain note`() {
+    fun `every hatnote survives, its article links as links`() {
         val doc = extract(
             """
             <div role="note" class="hatnote navigation-not-searchable">Not to be confused with <a href="/wiki/Mercury_(planet)">Mercury (planet)</a>.</div>
@@ -386,8 +386,14 @@ class ArticleDocumentTest {
         )
         assertEquals(
             listOf(
-                Block.Hatnote(listOf(InlineSpan("Not to be confused with Mercury (planet)."))),
-                Block.Hatnote(listOf(InlineSpan("Main article: History of mercury"))),
+                Block.Hatnote(
+                    listOf(
+                        InlineSpan("Not to be confused with "),
+                        InlineSpan("Mercury (planet)", link = "Mercury (planet)"),
+                        InlineSpan("."),
+                    ),
+                ),
+                Block.Hatnote(listOf(InlineSpan("Main article: "), InlineSpan("History of mercury", link = "X"))),
                 Block.Paragraph(listOf(InlineSpan("Body."))),
             ),
             doc.blocks,
@@ -733,6 +739,71 @@ class ArticleDocumentTest {
     @Test
     fun `display equations outside a numbered block have no number`() {
         assertNull((extract("<dl><dd>$emc2</dd></dl>").blocks.single() as Block.Equation).label)
+    }
+
+    // --- Hatnote links ---
+
+    @Test
+    fun `hatnote links carry their target title`() {
+        val doc = extract(
+            """<div class="hatnote">This article is about the constant. For the letter, see """ +
+                """<a href="/wiki/Pi_(letter)" title="Pi (letter)">Pi (letter)</a>. For other uses, see """ +
+                """<a href="/wiki/Pi_(disambiguation)" title="Pi (disambiguation)">Pi (disambiguation)</a>.</div>""",
+        )
+        val spans = (doc.blocks.single() as Block.Hatnote).spans
+        assertEquals(
+            listOf("Pi (letter)" to "Pi (letter)", "Pi (disambiguation)" to "Pi (disambiguation)"),
+            spans.filter { it.link != null }.map { it.text to it.link },
+        )
+        assertEquals(
+            "This article is about the constant. For the letter, see Pi (letter). For other uses, see Pi (disambiguation).",
+            spans.joinToString("") { it.text },
+        )
+    }
+
+    @Test
+    fun `side-by-side links stay two links`() {
+        val doc = extract(
+            """<div class="hatnote">See <a href="/wiki/Alpha" title="Alpha">Alpha</a><a href="/wiki/Beta" title="Beta">Beta</a></div>""",
+        )
+        val links = (doc.blocks.single() as Block.Hatnote).spans.filter { it.link != null }
+        assertEquals(listOf("Alpha" to "Alpha", "Beta" to "Beta"), links.map { it.text to it.link })
+    }
+
+    @Test
+    fun `body text never carries a link`() {
+        val doc = extract("""<p>A <a href="/wiki/Circle" title="Circle">circle</a>.</p>""")
+        assertTrue((doc.blocks.single() as Block.Paragraph).spans.all { it.link == null })
+    }
+
+    // --- Pictures: alt text and the older thumb markup ---
+
+    @Test
+    fun `a picture keeps its alt text for screen readers`() {
+        val doc = extract(
+            """<figure typeof="mw:File/Thumb"><a href="/wiki/File:A.jpg"><img src="//upload.wikimedia.org/a.jpg" """ +
+                """alt="A circle rolling along a line" width="100" height="50"></a><figcaption></figcaption></figure>""",
+        )
+        assertEquals("A circle rolling along a line", (doc.blocks.single() as Block.Figure).alt)
+    }
+
+    @Test
+    fun `an older thumb box becomes a figure with its caption`() {
+        val doc = extract(
+            """<div class="thumb tright"><div class="thumbinner"><span class="calculator-field">""" +
+                """<span typeof="mw:File"><a href="/wiki/File:Pi.gif"><img src="//thumb.wikimedia.org/pi.gif" width="360" height="114" alt="Rolling circle"></a></span></span>""" +
+                """<div class="thumbcaption">An illustration of the value of pi<div role="radiogroup" style="display:none">""" +
+                """<span>1</span><span>Animated</span><span>Static</span></div></div></div></div>""",
+        )
+        val figure = doc.blocks.single() as Block.Figure
+        assertEquals("https://thumb.wikimedia.org/pi.gif", figure.src)
+        assertEquals("An illustration of the value of pi", figure.caption)
+    }
+
+    @Test
+    fun `a hidden block shows nothing`() {
+        val doc = extract("""<div style="display: none"><p>Hidden</p></div><p>Shown</p>""")
+        assertEquals(listOf("Shown"), doc.blocks.map { (it as Block.Paragraph).spans.joinToString("") { s -> s.text } })
     }
 
     // --- Display math outside paragraphs ---

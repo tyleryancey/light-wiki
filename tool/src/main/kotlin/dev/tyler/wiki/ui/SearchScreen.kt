@@ -252,6 +252,11 @@ class SearchScreen(sealedActivity: SealedLightActivity) :
                     null
                 },
                 center = LightTopBarCenter.Text("Wiki"),
+                rightButton = LightBarButton.LightIcon(
+                    icon = LightIcons.SETTINGS,
+                    onClick = { navigateTo({ activity -> SettingsScreen(activity) }) },
+                    contentDescription = "Settings",
+                ),
                 modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
             )
             LightTextField(

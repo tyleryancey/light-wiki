@@ -28,4 +28,11 @@ object WikiGraph {
     @Synchronized
     fun scalePreference(store: DataStore<Preferences>): ScalePreference =
         scale ?: ScalePreference(appScope, store).also { scale = it }
+
+    @Volatile private var wheel: WheelPreference? = null
+
+    /** The one scroll-wheel preference for the process; supplied by whichever screen asks first. */
+    @Synchronized
+    fun wheelPreference(store: DataStore<Preferences>): WheelPreference =
+        wheel ?: WheelPreference(appScope, store).also { wheel = it }
 }

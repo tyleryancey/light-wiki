@@ -17,6 +17,8 @@ data class InlineSpan(
     val math: Boolean = false,
     /** A formula drawn in two dimensions in place of [text]; [text] is then its one-line reading. */
     val formula: Formula? = null,
+    /** In a hatnote: the article title this text opens when tapped. */
+    val link: String? = null,
 )
 
 /**
@@ -93,6 +95,8 @@ sealed interface Block {
         val caption: String?,
         val kind: FigureKind = FigureKind.IMAGE,
         val marker: Marker? = null,
+        /** The page's description of the picture, read aloud when there is no caption. */
+        val alt: String? = null,
     ) : Block
 
     /** A tap-to-play clip from Wikimedia Commons. */

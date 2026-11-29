@@ -125,7 +125,10 @@ hatnote/message-box/`Inline-Template` carve-outs and `sup.reference` in
 | `mw-cite-backlink` | The "^" jump-back caret at the head of every kept note *(v5)* |
 | `geo-nondefault`, `geo-multi-punct`, `geo-inline-hidden` | The second, decimal copy of a coordinate that the page's own (dropped) styles hide *(v5)* |
 
-Galleries are no longer removed *(v5 — §10.4)*.
+Galleries are no longer removed *(v5 — §10.4)*. Blocks hidden with
+`display:none` (a template's widget, such as Pi's "Animated / Static"
+switch) are skipped at block level as they already were inline; the older
+`div.thumb` markup becomes a figure with its caption *(2026-11-29)*.
 
 **No longer removed (v6):** `hatnote` and `dablink` — every pointer note
 ("Main article: …", "For other uses, see …", "Not to be confused with …") is
@@ -135,11 +138,14 @@ shown as a small italic aside, its links stripped (§10.3).
 
 ## 3. Links & navigation
 *Enforced: `ArticlePipeline.stripLinks` — every `<a>` unwrapped to its
-children.*
+children, except inside hatnotes (`keepLinks`, `WikiLinks.target`).*
 
-Removes interactivity from **all** link types: internal article links, external
-links, citation backlinks, "main article →" links, file/media links. Net
-effect: no navigation anywhere in the app except the disambiguation chooser.
+Removes interactivity from internal article links in the text, external
+links, citation backlinks, file/media links. **Exception (2026-11-29, Tyler):**
+inside a hatnote or dablink, a link to an existing article becomes an
+`lw-link` the reader can tap; links there to other wikis, missing pages,
+non-article namespaces and this page's own sections stay plain text. Net
+effect: navigation only through the disambiguation chooser and hatnotes.
 
 ---
 

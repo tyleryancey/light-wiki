@@ -452,6 +452,50 @@ class ArticlePipelineTest {
         assertEquals(emptyList(), elementsNamed(out, "a"))
     }
 
+    // --- Hatnote links: the one place a link survives ---
+
+    @Test
+    fun `hatnote links keep their target while every other link is unwrapped`() {
+        val out = process(
+            """<div class="hatnote">For the letter, see <a href="/wiki/Pi_(letter)" title="Pi (letter)">Pi (letter)</a>.</div>""" +
+                """<p>A <a href="/wiki/Circle" title="Circle">circle</a>.</p>""",
+        )
+        assertEquals(emptyList(), elementsNamed(out, "a"))
+        val links = elementsNamed(out, ArticlePipeline.LINK)
+        assertEquals(listOf("Pi (letter)"), links.map { it.attrs["data-title"] })
+        assertEquals("Pi (letter)", flatText(links.single()))
+    }
+
+    @Test
+    fun `dablink pointers are links too`() {
+        val out = process("""<div class="dablink">Not to be confused with <a href="/wiki/Pie" title="Pie">Pie</a>.</div>""")
+        assertEquals(listOf("Pie"), elementsNamed(out, ArticlePipeline.LINK).map { it.attrs["data-title"] })
+    }
+
+    @Test
+    fun `hatnote links to non-articles, missing pages, other wikis and this page stay plain`() {
+        val out = process(
+            """<div role="note" class="hatnote">See <a href="/wiki/Help:IPA" title="Help:IPA">IPA</a>, """ +
+                """<a href="/w/index.php?title=Nope&amp;action=edit&amp;redlink=1" class="new" title="Nope (page does not exist)">Nope</a>, """ +
+                """<a href="https://fr.wikipedia.org/wiki/Pi" class="extiw" title="fr:Pi">fr</a> and <a href="#History">History</a>.</div>""",
+        )
+        assertEquals(emptyList(), elementsNamed(out, ArticlePipeline.LINK))
+        assertEquals(emptyList(), elementsNamed(out, "a"))
+        assertTrue("See IPA, Nope, fr and History." in flatText(out), flatText(out))
+    }
+
+    @Test
+    fun `a link to a section of another article opens that article`() {
+        val out = process("""<div class="hatnote">Main article: <a href="/wiki/Pi#History" title="Pi">History of pi</a></div>""")
+        assertEquals(listOf("Pi"), elementsNamed(out, ArticlePipeline.LINK).map { it.attrs["data-title"] })
+    }
+
+    @Test
+    fun `without a title attribute the target comes from the address`() {
+        val out = process("""<div class="hatnote">See <a href="/wiki/C%2B%2B_(programming_language)#Syntax">C++</a>.</div>""")
+        assertEquals(listOf("C++ (programming language)"), elementsNamed(out, ArticlePipeline.LINK).map { it.attrs["data-title"] })
+    }
+
     // --- Omission markers: what is left out says so, in place ---
 
     private fun omissions(root: dev.tyler.wiki.parser.HtmlNode): List<Pair<String?, String?>> =

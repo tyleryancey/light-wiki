@@ -36,7 +36,7 @@ data class ArticleDocument(val blocks: List<Block>) {
         private val INLINE_ELEMENTS = setOf(
             "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i",
             "ins", "kbd", "mark", "math", "q", "s", "samp", "small", "span", "strong", "sub", "sup",
-            "time", "tt", "u", "var", "br", "wbr", "img",
+            "time", "tt", "u", "var", "br", "wbr", "img", ArticlePipeline.LINK,
         )
 
         /** Depth cap for container recursion (real articles nest ~30 levels). */
@@ -148,6 +148,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                 }
                 flushRun()
                 when {
+                    isHidden(el) -> {} // a template's hidden widget (Pi's "Animated / Static" switch) shows nothing
                     HtmlNodes.isHeadingShape(el) -> {
                         val h = HtmlNodes.headingOf(el)
                         if (h != null) {
@@ -180,6 +181,12 @@ data class ArticleDocument(val blocks: List<Block>) {
                             ?: note(OmissionKind.TIMELINE),
                     )
                     el.name == "table" && "ambox" in el.classes -> banner(el)?.let(out::add)
+                    // The older thumb markup some templates still emit: a figure in all but name.
+                    el.name == "div" && "thumb" in el.classes -> mediaOrNote(
+                        el,
+                        HtmlNodes.findFirst(el) { "thumbcaption" in it.classes }?.let { inlineText(it).takeIf(String::isNotEmpty) },
+                        out,
+                    )
                     // Numbered-equation tables hold one display equation plus
                     // "(Eq.N)" chrome — the math comes out, the table does not.
                     el.name == "table" && "numblk" in el.classes -> numberedEquation(el, out)
@@ -402,6 +409,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                 caption = caption,
                 kind = if (isMapSrc(src)) FigureKind.MAP else FigureKind.IMAGE,
                 marker = marker,
+                alt = img.attrs["alt"]?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
 
@@ -600,6 +608,8 @@ data class ArticleDocument(val blocks: List<Block>) {
             val math: Boolean = false,
             /** Inside an inline maintenance tag ("[citation needed]"): an aside, shown muted. */
             val muted: Boolean = false,
+            /** Inside a hatnote link: the article it opens. */
+            val link: String? = null,
         )
 
         /** Block-ish elements that start a new line in label/value text. */
@@ -633,9 +643,10 @@ data class ArticleDocument(val blocks: List<Block>) {
                 inSpan: Boolean = f.inSpan,
                 math: Boolean = f.math,
                 muted: Boolean = f.muted,
+                link: String? = f.link,
             ) {
                 for (i in children.indices.reversed()) {
-                    stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan, math, muted))
+                    stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan, math, muted, link))
                 }
             }
 
@@ -646,7 +657,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                 val frame = stack.removeLast()
                 when (val n = frame.node) {
                     is TextNode -> pieces.add(
-                        InlineSpan(n.text, frame.bold, frame.italic, frame.script, muted = frame.muted, math = frame.math),
+                        InlineSpan(n.text, frame.bold, frame.italic, frame.script, muted = frame.muted, math = frame.math, link = frame.link),
                     )
                     is Element -> {
                         val hlist = frame.hlist || "hlist" in n.classes
@@ -667,6 +678,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
                             n.name == "math" -> pieces.addAll(inlineMath(n, frame.bold))
+                            n.name == ArticlePipeline.LINK -> push(n.children, frame, hlist = hlist, link = n.attrs["data-title"])
                             n.name == ArticlePipeline.OMITTED -> {
                                 val line = (omissionOf(n) as Block.Omission).lines.joinToString(" ")
                                 pieces.add(InlineSpan("[$line]", italic = true, muted = true))
@@ -719,7 +731,8 @@ data class ArticleDocument(val blocks: List<Block>) {
             for (i in 1 until pieces.size) {
                 val p = pieces[i]
                 val sameStyle = p.bold == style.bold && p.italic == style.italic && p.script == style.script &&
-                    p.muted == style.muted && p.math == style.math && p.formula == null && style.formula == null
+                    p.muted == style.muted && p.math == style.math && p.link == style.link &&
+                    p.formula == null && style.formula == null
                 if (sameStyle) {
                     run.append(p.text)
                 } else {

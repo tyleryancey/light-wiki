@@ -40,8 +40,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -53,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -96,6 +100,7 @@ fun BlockRenderer(
     audioState: ArticleAudio.State = ArticleAudio.State(),
     onImageTap: (Block.Figure) -> Unit = {},
     onAudioTap: (Block.Audio) -> Unit = {},
+    onLinkTap: (String) -> Unit = {},
 ) {
     val leadIndex = remember(blocks) { ArticleTypography.leadIndex(blocks) }
     LazyColumn(state = listState, modifier = modifier) {
@@ -105,7 +110,7 @@ fun BlockRenderer(
                     is Block.Heading -> HeadingBlock(block, scalePercent)
                     is Block.Paragraph -> ParagraphBlock(block, item.blockIndex == leadIndex, scalePercent)
                     is Block.Blockquote -> BlockquoteView(block, scalePercent)
-                    is Block.Hatnote -> HatnoteView(block, scalePercent)
+                    is Block.Hatnote -> HatnoteView(block, scalePercent, onLinkTap)
                     is Block.Figure -> BodyFigure(block, scalePercent, onImageTap)
                     is Block.Audio -> AudioView(block, audioState, scalePercent, onAudioTap)
                     is Block.InfoboxCard -> InfoboxCardView(block, scalePercent, onImageTap)
@@ -180,13 +185,18 @@ private fun mutedStyle(em: Float, scalePercent: Int): TextStyle =
  * (`formula<i>`) whose content [RichText] supplies.
  */
 @Composable
-private fun annotated(spans: List<InlineSpan>): AnnotatedString {
+private fun annotated(spans: List<InlineSpan>, onLink: (String) -> Unit = {}): AnnotatedString {
     val muted = LightThemeTokens.colors.contentSecondary
     return buildAnnotatedString {
         spans.forEachIndexed { index, span ->
             if (span.formula != null) {
                 appendInlineContent(formulaSlot(index), span.text)
                 return@forEachIndexed
+            }
+            // A hatnote link: underlined (never colored), announced as a link, opens its article.
+            val link = span.link
+            if (link != null) {
+                pushLink(LinkAnnotation.Clickable(tag = link, styles = LINK_STYLES) { onLink(link) })
             }
             pushStyle(
                 SpanStyle(
@@ -204,9 +214,12 @@ private fun annotated(spans: List<InlineSpan>): AnnotatedString {
             )
             append(span.text)
             pop()
+            if (link != null) pop()
         }
     }
 }
+
+private val LINK_STYLES = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline))
 
 private fun formulaSlot(index: Int) = "formula$index"
 
@@ -222,13 +235,14 @@ private fun RichText(
     style: TextStyle,
     modifier: Modifier = Modifier,
     textAlign: TextAlign? = null,
+    onLink: (String) -> Unit = {},
 ) {
     if (spans.none { it.formula != null }) {
-        Text(text = annotated(spans), style = style, modifier = modifier, textAlign = textAlign)
+        Text(text = annotated(spans, onLink), style = style, modifier = modifier, textAlign = textAlign)
         return
     }
     if (spans.none { it.formula?.display == true }) {
-        InlineRichText(spans, style, modifier, textAlign)
+        InlineRichText(spans, style, modifier, textAlign, onLink)
         return
     }
     val density = LocalDensity.current
@@ -236,7 +250,7 @@ private fun RichText(
     Column(modifier = modifier) {
         for (segment in remember(spans) { RichSegments.split(spans) }) {
             when (segment) {
-                is RichSegments.Segment.Text -> InlineRichText(segment.spans, style, Modifier.fillMaxWidth(), textAlign)
+                is RichSegments.Segment.Text -> InlineRichText(segment.spans, style, Modifier.fillMaxWidth(), textAlign, onLink)
                 is RichSegments.Segment.Display -> DisplayFormula(segment.formula, style, Modifier.padding(vertical = gap))
             }
         }
@@ -270,10 +284,11 @@ private fun InlineRichText(
     style: TextStyle,
     modifier: Modifier,
     textAlign: TextAlign?,
+    onLink: (String) -> Unit = {},
 ) {
     BoxWithConstraints(modifier = modifier) {
         val inline = inlineFormulas(spans, style, constraints.maxWidth.toFloat())
-        Text(text = annotated(spans), style = style, inlineContent = inline, textAlign = textAlign)
+        Text(text = annotated(spans, onLink), style = style, inlineContent = inline, textAlign = textAlign)
     }
 }
 
@@ -341,7 +356,8 @@ private fun HeadingBlock(block: Block.Heading, scalePercent: Int) {
             .padding(
                 top = (size * ArticleTypography.HEADING_TOP_EM).textDp(),
                 bottom = (size * ArticleTypography.HEADING_BOTTOM_EM).textDp(),
-            ),
+            )
+            .semantics { heading() }, // screen readers can move heading to heading
     ) {
         Text(
             text = block.text,
@@ -374,9 +390,10 @@ private fun ParagraphBlock(block: Block.Paragraph, isLead: Boolean, scalePercent
 
 /** "Main article: …", "Not to be confused with …": a small italic aside that orients and links nowhere. */
 @Composable
-private fun HatnoteView(block: Block.Hatnote, scalePercent: Int) {
+private fun HatnoteView(block: Block.Hatnote, scalePercent: Int, onLinkTap: (String) -> Unit) {
     RichText(
         spans = block.spans,
+        onLink = onLinkTap,
         style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
         modifier = Modifier
             .fillMaxWidth()
@@ -674,7 +691,7 @@ private fun FigureContent(
                 ) {
                     Image(
                         bitmap = load.bitmap,
-                        contentDescription = figure.caption ?: tapDescription(figure.kind),
+                        contentDescription = figure.caption ?: figure.alt ?: tapDescription(figure.kind),
                         contentScale = ContentScale.FillWidth,
                         colorFilter = GRAYSCALE,
                         modifier = Modifier.fillMaxWidth(),

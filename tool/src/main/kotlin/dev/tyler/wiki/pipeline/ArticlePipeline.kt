@@ -25,6 +25,9 @@ object ArticlePipeline {
      */
     const val OMITTED = "lw-omitted"
 
+    /** A hatnote link kept for the reader to follow: `data-title` is the article it opens. */
+    const val LINK = "lw-link"
+
     private const val MAX_DEPTH = 256
 
     private val APPENDIX_IDS = setOf(
@@ -147,12 +150,32 @@ object ArticlePipeline {
         rebuild(root, 0) { el, depth, recurse ->
             el.copy(
                 children = el.children.flatMap { child ->
-                    if (child is Element && child.name == "a") {
+                    when {
                         // Unwrap: the anchor's children take its place.
-                        (recurse(child, depth + 1) as Element).children
-                    } else {
-                        listOf(recurse(child, depth + 1))
+                        child is Element && child.name == "a" -> (recurse(child, depth + 1) as Element).children
+                        child is Element && isHatnote(child) -> listOf(recurse(keepLinks(child, depth + 1), depth + 1))
+                        else -> listOf(recurse(child, depth + 1))
                     }
+                },
+            )
+        }
+
+    /** A pointer note ("For other uses, see …", "Main article: …"): the one place links are followed. */
+    private fun isHatnote(el: Element): Boolean = "hatnote" in el.classes || "dablink" in el.classes
+
+    /**
+     * [hatnote] with each link to an article turned into an [LINK] element
+     * naming that article, so the unwrap that follows leaves it be. Links to
+     * anything else (another wiki, a missing page, a help page, this page)
+     * stay anchors and unwrap to plain text like every other link.
+     */
+    private fun keepLinks(hatnote: Element, depth: Int): Element =
+        rebuild(hatnote, depth) { el, d, recurse ->
+            el.copy(
+                children = el.children.map { child ->
+                    val target = (child as? Element)?.takeIf { it.name == "a" }?.let(WikiLinks::target)
+                    val kept = if (target != null) Element(LINK, mapOf("data-title" to target), (child as Element).children) else child
+                    recurse(kept, d + 1)
                 },
             )
         }
@@ -315,6 +338,9 @@ object ArticlePipeline {
                 child.name == "img" -> if (!isClutter(child)) out.add(fixImg(child))
                 isClutter(child) -> omissionFor(child)?.let(out::add)
                 depth > MAX_DEPTH -> out.add(fixMediaAttrs(child).copy(children = emptyList()))
+                isHatnote(child) -> keepLinks(child, depth).let { kept ->
+                    out.add(kept.copy(children = fusedChildren(kept.children, depth + 1)))
+                }
                 else -> out.add(fixMediaAttrs(child).copy(children = fusedChildren(child.children, depth + 1)))
             }
         }
