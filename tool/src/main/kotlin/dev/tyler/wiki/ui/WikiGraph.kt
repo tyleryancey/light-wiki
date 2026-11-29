@@ -1,5 +1,7 @@
 package dev.tyler.wiki.ui
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import dev.tyler.wiki.data.KtorWikiApi
 import dev.tyler.wiki.data.WikiRepository
 import kotlinx.coroutines.CoroutineScope
@@ -16,4 +18,14 @@ object WikiGraph {
      * viewModelScope is cancelled on pop, dropping the edit).
      */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Volatile private var scale: ScalePreference? = null
+
+    /**
+     * The one A/A preference for the process. The SDK hands a DataStore to
+     * screens, not to singletons, so the first article screen supplies it.
+     */
+    @Synchronized
+    fun scalePreference(store: DataStore<Preferences>): ScalePreference =
+        scale ?: ScalePreference(appScope, store).also { scale = it }
 }

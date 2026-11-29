@@ -24,8 +24,18 @@ object ArticleTypography {
     fun headingEm(level: Int): Float = when (level) {
         2 -> 1.35f
         3 -> 1.15f
-        else -> 1.02f
+        4 -> 1.02f
+        else -> 1.0f // h5/h6: bold body size — a heading never reads smaller than the text under it
     }
+
+    /** h6 shares h5's size, so it is told apart by italics. */
+    fun headingItalic(level: Int): Boolean = level >= 6
+
+    /** Superscript and subscript runs, relative to their line (css `font-size: smaller`). */
+    const val SCRIPT_EM = 0.75f
+
+    /** Display equations, relative to body text. */
+    const val EQUATION_EM = 1.05f
 
     const val LEAD_EM = 1.05f
     const val BODY_EM = 1.0f
@@ -54,4 +64,6 @@ object ArticleTypography {
     const val BLOCKQUOTE_INSET_EM = 0.78f
     const val INFOBOX_EM = 0.95f // css: table.infobox { font-size: 0.95em }
     const val TABLE_CELL_MIN_EM = 6f // simplified grid: readable min column
+    const val TABLE_COLUMN_MIN_EM = 2.5f // aligned grid: narrowest a shared column may be
+    const val TABLE_COLUMN_MAX_EM = 14f // widest before a cell wraps
 }
