@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.data
 
+import dev.tyler.cyclopedia.lang.Strings
 import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.lang.WikiLanguage.Companion.EN
 import dev.tyler.cyclopedia.model.Block
@@ -233,6 +234,19 @@ class WikiDataTest {
         repo.isDisambiguation(fr, "Paris")
         assertEquals(listOf("en:parse:Paris", "fr:parse:Paris", "fr:props:Paris"), api.asked)
         assertTrue(en != french, "two wikis' Paris are two documents")
+    }
+
+    @Test
+    fun `notes the extractor writes into an article are in that wiki's language`() = runBlocking {
+        val api = FakeApi()
+        api.parseText = "<div class=\"mw-parser-output\"><p>Vorher.</p>" +
+            "<math display=\"block\"><mlongdiv><mn>3</mn><mn>12</mn></mlongdiv></math></div>"
+        val de = WikiLanguage.byCode("de")!!
+        val doc = WikiRepository(api).article(de, "Division")
+        assertTrue(
+            Block.Notice(Strings.of(de).equationNotShown) in doc.blocks,
+            "German page, German note: ${doc.blocks}",
+        )
     }
 
     // --- MediaWiki 200-with-error envelopes (M4-review finding 1) ---

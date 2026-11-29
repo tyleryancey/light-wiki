@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.data
 
+import dev.tyler.cyclopedia.lang.Strings
 import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.model.ArticleDocument
 import dev.tyler.cyclopedia.parser.HtmlTree
@@ -64,7 +65,7 @@ class WikiRepository(private val api: WikiApi) {
         articleCache.get(key)?.let { return it }
         val html = fetchParseText(language, title)
         val doc = withContext(Dispatchers.Default) {
-            ArticleDocument.from(ArticlePipeline.process(HtmlTree.parse(html), language))
+            ArticleDocument.from(ArticlePipeline.process(HtmlTree.parse(html), language), Strings.of(language))
         }
         articleCache.put(key, doc)
         return doc
