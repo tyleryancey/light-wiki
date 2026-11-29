@@ -1,4 +1,4 @@
-# Cyclopedia — rendering exclusions inventory (v6)
+# Cyclopedia — rendering exclusions inventory (v7)
 
 What the article/disambiguation pipeline drops, strips, transforms, or leaves
 out. A living doc — keep it in sync when `ArticlePipeline`, `DisambigParser`,
@@ -26,6 +26,12 @@ dropped from inside running text, leave a note too (a bracketed aside in
 the text); display equations inside quotes and list items get display
 layout (§11).
 
+**v7 (2026-11-29, reading languages):** the reader reads fourteen
+Wikipedia editions. Each wiki names its trailing sections, its non-article
+namespaces, its pointer notes and its navigation boxes in its own words;
+§12 lists what is matched per wiki and why. Every note the reader writes
+into a page is in that page's language.
+
 - **§1–§4, §7–§8 are code-enforced** (auditable against the cited location).
 - **§5–§6 are structurally enforced** — the WebView-era enforcement points
   they replace no longer exist by construction.
@@ -35,12 +41,14 @@ layout (§11).
 Source files (all under `tool/src/main/kotlin/dev/tyler/cyclopedia/`):
 `pipeline/ArticlePipeline.kt` · `pipeline/DisambigParser.kt` · `pipeline/WikiLinks.kt` ·
 `model/ArticleDocument.kt` · `model/Blocks.kt` (`Omissions`) · `model/MathLinear.kt` ·
-`model/TableGrid.kt` · `math/MathLayout.kt` · `math/Shapes.kt`.
+`model/TableGrid.kt` · `math/MathLayout.kt` · `math/Shapes.kt` ·
+`lang/AppendixIds.kt` · `lang/Namespaces.kt` · `lang/Markup.kt` *(v7)*.
 
 ---
 
 ## 1. Dropped article sections
-*Enforced: `ArticlePipeline.dropAppendixSections` → `APPENDIX_IDS`. Removes the
+*Enforced: `ArticlePipeline.dropAppendixSections` → `AppendixIds.forLanguage`
+(the table below is its `en` row; other wikis' rows in §12). Removes the
 heading container (bare `<h2>` or `div.mw-heading2` wrapper) and all content to
 the next h2 boundary; `mw-heading3+` subsections inside are not boundaries.*
 **v6:** each dropped section leaves an `ArticlePipeline.OMITTED` marker naming
@@ -68,7 +76,7 @@ list — so the heading id is the *only* structural signal that distinguishes
 author-written explanatory prose from a reference list, and the section
 *text* is the only way to confirm it (English `Notes` sections hold prose,
 not citations). **Decision (Tyler, 2026-07-30): keep `Notes` and
-`Explanatory_notes` out of `APPENDIX_IDS`, as v1 already shipped.** A v1.1
+`Explanatory_notes` out of the appendix ids, as v1 already shipped.** A v1.1
 fix-round plan had flagged dropping `Notes` as a bug; reading the fixtures
 against that plan showed both ids hold author-written explanatory prose, not
 a citation list, so the ruling kept the existing behavior rather than
@@ -220,10 +228,11 @@ history.
 
 ## 8. Disambiguation-page exclusions
 *Enforced: `DisambigParser` (`NON_ENTRY_CLASSES`) and `WikiLinks`
-(`NON_ARTICLE_NAMESPACES`, `isArticleLink`, shared with the hatnote links). Runs on the RAW tree — disambig pages skip the article
+(`Namespaces.nonArticle`, `isArticleLink`, shared with the hatnote links). Runs on the RAW tree — disambig pages skip the article
 pipeline.*
 
-- Skipped chrome (`NON_ENTRY_CLASSES`): `sistersitebox`, `side-box`, `navbox`,
+- Skipped chrome (`NON_ENTRY_CLASSES`): `sistersitebox`, `side-box`, `navbox`
+  and the other wikis' navigation boxes (`Markup.NAVBOX_CLASSES`, §12),
   `vertical-navbox`, `toc`, `tocright`, `metadata`, `noprint`, `thumb`,
   `mw-editsection` — both as container children and when searching links
   inside an entry.
@@ -237,12 +246,13 @@ pipeline.*
 - An `<li>` is dropped **unless** its first usable `<a>` is an article link.
   A chrome-classed `<li>` is itself skipped.
   Excluded: external interwiki (`a.extiw`), red links (`a.new`), and
-  non-article namespaces (`NON_ARTICLE_NAMESPACES`): `File`, `Image`, `Media`,
+  non-article namespaces (`Namespaces.nonArticle`): `File`, `Image`, `Media`,
   `Wikipedia`, `WP`, `Help`, `Category`, `Template`, `Special`, `Portal`,
   `Talk`, `User`, `User_talk`, `Wikipedia_talk`, `Template_talk`,
   `Category_talk`, `MediaWiki`, `MediaWiki_talk`, `Module`, `Draft`,
   `TimedText`, `Event`, `Gadget`, `Gadget_definition` — and any namespace
-  ending in `_talk` *(2026-11-29)*.
+  ending in `_talk` *(2026-11-29)* — plus, on every other wiki, that wiki's
+  own names and aliases for them (§12).
 
 ---
 
@@ -396,27 +406,126 @@ Honest limits of the 2D layout, so nobody has to rediscover them:
 
 ---
 
+## 12. Other language editions (v7)
+*Enforced: `lang/AppendixIds.kt`, `lang/Namespaces.kt`, `lang/Markup.kt`,
+and the per-wiki shapes in `ArticlePipeline` (`canonicalHatnote`,
+`isGermanDisambigBox`, `disambigLine`, `isClutter`, `LINK_BOX_CLASSES`,
+`reflowInfobox`) and `ArticleDocument` (`INFOBOX_V3`). Pinned by
+`LanguageMarkupTest` and `LanguageFixtureTest` over pages captured
+2026-11-29 (de and fr Albert Einstein, da Paris). Measured by class census
+of the same five or six articles on every shipped wiki.*
+
+**Dropped sections, per wiki** (`AppendixIds`; heading ids, matched as in §1):
+
+| Wiki | Ids |
+|---|---|
+| simple | `Related_pages`, `References`, `Other_websites`, `Further_reading`, `Sources` |
+| de | `Einzelnachweise`, `Weblinks`, `Literatur`, `Siehe_auch`, `Quellen`, `Nachweise` |
+| fr | `Notes_et_références`, `Voir_aussi`, `Liens_externes`, `Bibliographie`, `Références`, `Annexes`, `Articles_connexes` |
+| sv | `Se_även`, `Referenser`, `Externa_länkar`, `Vidare_läsning`, `Källor` |
+| nl | `Externe_links`, `Zie_ook`, `Bronnen`, `Referenties`, `Literatuur`, `Bronvermelding` |
+| es | `Véase_también`, `Referencias`, `Enlaces_externos`, `Bibliografía` |
+| it | `Note`, `Voci_correlate`, `Altri_progetti`, `Collegamenti_esterni`, `Bibliografia` |
+| pl | `Zobacz_też`, `Przypisy`, `Linki_zewnętrzne`, `Bibliografia` |
+| pt | `Referências`, `Ligações_externas`, `Ver_também`, `Bibliografia` |
+| ca | `Referències`, `Enllaços_externs`, `Vegeu_també`, `Bibliografia` |
+| id | `Lihat_pula`, `Referensi`, `Pranala_luar`, `Bacaan_lanjutan`, `Daftar_pustaka` |
+| fi | `Lähteet`, `Aiheesta_muualla`, `Katso_myös`, `Kirjallisuutta`, `Viitteet` |
+| da | `Se_også`, `Eksterne_henvisninger`, `Referencer`, `Litteratur`, `Kilder` |
+
+The rows come from `tool/scripts/harvest-appendix-ids.py` (English seed
+headings mapped through `langlinks`, trailing level-2 anchors counted over
+eight articles, entries on at least three kept) plus hand-added variants.
+They also drop each wiki's literature or bibliography section, which on
+these wikis is a reading list; English keeps `Bibliography` (§1) because
+on English biographies it lists the subject's own works. Italian `Note` is
+the citation list, unlike English `Notes`. The table is incomplete by
+construction: an unmatched heading renders its section, so a gap shows
+apparatus and never deletes content. The `nl` and `da` rows came from a
+thinner harvest and deserve a deeper one.
+
+**Non-article namespaces** (`Namespaces.nonArticle`): the English set of §8
+plus each wiki's own names and aliases, from `siteinfo`
+(`tool/scripts/harvest-namespaces.py`). **Known gap:** Spanish Wikipedia
+keeps its lists in the `Anexo:` namespace, so a pointer note to an
+`Anexo:` page stays plain text, and search (main namespace only) does not
+find those lists.
+
+**Pointer notes** (shown, article links tappable, §3). Every wiki's
+`hatnote`, `dablink` and the older `rellink`, plus each wiki's own classes
+(`Markup.hatnoteClasses`): de `hauptartikel`, `sieheauch`,
+`vorlage-weiterleitungshinweis`; fi `article-about-box`; pl `disambig`,
+`mainarticle`, `relarticle`; da `detail`. Three notes are recognized by
+shape: de's "Der Titel dieses Artikels ist mehrdeutig" box
+(`hintergrundfarbe1` holding a `role="navigation"` div — the seal and the
+spoken-article box share its classes but not that div), da's indented
+"For alternative betydninger" line (a `dl` whose single `dd` opens with the
+disambiguation icon), and fr's "Article détaillé" banner
+(`bandeau-section bandeau-niveau-information`). Each is rewritten to a
+`div.hatnote` before any other rule sees it, in the sequential and the
+fused pass alike.
+
+**Navigation boxes**, noted like an English `navbox` (`Markup.NAVBOX_CLASSES`):
+`navileiste` (de), `navigatie` (nl), `NavFrame` (fi, and older pages
+anywhere), `navbox-container` (fr).
+
+**Boxes of links**, noted like a sister-project box (`LINK_BOX_CLASSES`):
+`sisterproject` (de), `interProject`, `interProject-groot`,
+`interProjectTemplate` (nl).
+
+**Chrome dropped without a note**, checked before the pointer-note rule
+because some of it carries a pointer-note class (`Markup.CHROME_CLASSES`):
+fr's "Vous lisez un article de qualité" label (`bandeau-entete-label`), es's
+authority-control box (`mw-authority-control`), and de's authority control
+(`normdaten-*`, by prefix). The edit link after an excerpt's "This section
+is an excerpt from …" line (`mw-editsection-like`, met as es's "[editar]")
+is dropped on every wiki.
+
+**Bracket superscripts:** fr wraps each citation marker as
+`<sup>[</sup><sup class="reference">…</sup><sup>]</sup>`; a `sup` holding
+only a bracket is dropped with the reference, so no stray "[]" is left.
+
+**fr's infobox** (`div.infobox_v3`) is moved after the lead like
+`table.infobox` and drawn as a card: its title (`entete`), its pictures
+with their legends, and the rows of each inner table, a visible table
+caption becoming a section header.
+
+**Notes in the page's language.** Every note the reader writes — dropped
+sections ("Der Abschnitt „Einzelnachweise“ wird hier nicht angezeigt."),
+navigation boxes, equations, recordings, map markers — and every screen's
+copy and errors are in the reading language (`lang/Strings.kt`), with that
+language's plural forms (Polish has three), list joining and quotation
+marks. Section names are quoted on every wiki except en and simple, where
+they read as names. The translations are machine-made, checked against
+Wikipedia's own interface messages where one exists, and await review by
+native speakers.
+
+---
+
 ## Audit checklist
 
 Cross-check this doc against code from the repo root:
 
 ```sh
-grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|Inline-Template|utm_|reference" \
+grep -nE "AppendixIds|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|Inline-Template|utm_|reference|isBracketSup" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/ArticlePipeline.kt
 grep -nE "NON_ENTRY_CLASSES|isArticleLink" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/DisambigParser.kt
-grep -nE "NON_ARTICLE_NAMESPACES|_talk|fun target" \
+grep -nE "nonArticle|_talk|fun target" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/WikiLinks.kt
-grep -nE "keepLinks|isHatnote|LINK" \
+grep -nE "keepLinks|isHatnote|canonicalHatnote|isGermanDisambigBox|disambigLine|LINK" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/ArticlePipeline.kt
+grep -nE "HATNOTE_CLASSES|LOCAL_HATNOTES|NAVBOX_CLASSES|CHROME_CLASS" \
+  tool/src/main/kotlin/dev/tyler/cyclopedia/lang/Markup.kt
+grep -nE "^        \"[a-z]+\" to setOf" tool/src/main/kotlin/dev/tyler/cyclopedia/lang/AppendixIds.kt
 grep -nE "KNOWN|NOTATIONS" tool/src/main/kotlin/dev/tyler/cyclopedia/math/MathLayout.kt
-grep -nE "TRANSPARENT_CONTAINERS|INLINE_ELEMENTS|MAX_DEPTH|MIN_MEDIA_PX|Notices|OmissionKind|BANNER_SKIP" \
+grep -nE "TRANSPARENT_CONTAINERS|INLINE_ELEMENTS|MAX_DEPTH|MIN_MEDIA_PX|OmissionKind|BANNER_SKIP|INFOBOX_V3" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/model/ArticleDocument.kt
 grep -n "ALLOWED" tool/src/main/kotlin/dev/tyler/cyclopedia/data/WikiApi.kt
 grep -n "RAW_SKIP_TAGS" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/parser/HtmlLexer.kt
 ```
 
-Every selector / id / namespace / class in §1–§8 of this doc must appear in
+Every selector / id / namespace / class in §1–§8 and §12 of this doc must appear in
 the matching source location, and vice versa. If they don't agree, one of
 them is wrong — fix the disagreement before adding any new exclusion.
