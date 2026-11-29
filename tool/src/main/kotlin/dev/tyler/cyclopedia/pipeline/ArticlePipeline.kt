@@ -247,16 +247,16 @@ object ArticlePipeline {
         return if (kept.isEmpty()) url.substring(0, q) else url.substring(0, q) + "?" + kept.joinToString("&")
     }
 
-    internal fun stripClutter(root: Element): Element =
+    internal fun stripClutter(root: Element, language: WikiLanguage = WikiLanguage.EN): Element =
         rebuild(root, 0) { el, depth, recurse ->
             el.copy(
                 children = el.children.mapNotNull { child ->
-                    if (child is Element && isClutter(child)) omissionFor(child) else recurse(child, depth + 1)
+                    if (child is Element && isClutter(child, language)) omissionFor(child, language) else recurse(child, depth + 1)
                 },
             )
         }
 
-    private fun isClutter(el: Element): Boolean {
+    private fun isClutter(el: Element, language: WikiLanguage): Boolean {
         val classes = el.classes
         // Chrome first: some of it carries a hatnote class (fr's quality label).
         if (classes.any { it in Markup.CHROME_CLASSES || it.startsWith(Markup.CHROME_CLASS_PREFIX) }) return true
@@ -267,6 +267,7 @@ object ArticlePipeline {
         // "noprint", but they say something about the sentence they follow.
         if ("Inline-Template" in classes) return false
         if (classes.any { it in CLUTTER_CLASSES || it in LINK_BOX_CLASSES }) return true
+        if (classes.any { it in Markup.navboxClasses(language) }) return true
         if (el.name != "sup") return false
         // fr wraps a reference in its own bracket superscripts — <sup>[</sup><sup class=reference>…</sup><sup>]</sup>
         // — which would outlive the reference as a stray "[]".
@@ -279,11 +280,11 @@ object ArticlePipeline {
     }
 
     /** The marker a dropped element leaves behind, when it had a visible presence on the page. */
-    private fun omissionFor(el: Element): Element? {
+    private fun omissionFor(el: Element, language: WikiLanguage): Element? {
         val classes = el.classes
         return when {
             "sidebar" in classes || "vertical-navbox" in classes -> marker("sidebar", sidebarTitle(el))
-            classes.any { it in Markup.NAVBOX_CLASSES } ->
+            classes.any { it in Markup.navboxClasses(language) } ->
                 marker("navbox", firstWithClass(el) { it == "navbox-title" }?.let(::visibleText).orEmpty())
             classes.any { it in LINK_BOX_CLASSES } -> marker("links", "")
             else -> null
@@ -370,10 +371,10 @@ object ArticlePipeline {
                 }
                 child.name == "noscript" -> if (depth <= MAX_DEPTH) {
                     HtmlNodes.findFirst(child) { it.name == "img" }?.let(::fixImg)
-                        ?.takeUnless(::isClutter)?.let(out::add)
+                        ?.takeUnless { isClutter(it, language) }?.let(out::add)
                 }
-                child.name == "img" -> if (!isClutter(child)) out.add(fixImg(child))
-                isClutter(child) -> omissionFor(child)?.let(out::add)
+                child.name == "img" -> if (!isClutter(child, language)) out.add(fixImg(child))
+                isClutter(child, language) -> omissionFor(child, language)?.let(out::add)
                 depth > MAX_DEPTH -> out.add(fixMediaAttrs(child).copy(children = emptyList()))
                 isHatnote(child) -> keepLinks(child, depth, language).let { kept ->
                     out.add(fixMediaAttrs(kept).copy(children = fusedChildren(kept.children, depth + 1, language)))

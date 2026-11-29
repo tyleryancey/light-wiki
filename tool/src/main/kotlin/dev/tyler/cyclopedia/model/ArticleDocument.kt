@@ -227,7 +227,7 @@ private class Extractor(private val strings: Strings) {
     private fun equationBlock(math: Element): Block {
         if (!MathLayout.supports(math)) return Block.Notice(strings.equationNotShown)
         val spans = MathLinear.spans(math)?.map { it.copy(math = true) }.orEmpty()
-        return Block.Equation(spans, Formula(math, display = true, text = MathLinear.reading(math)))
+        return Block.Equation(spans, Formula(math, display = true, text = reading(math)))
     }
 
     /**
@@ -240,9 +240,12 @@ private class Extractor(private val strings: Strings) {
         if (!MathLayout.needs2D(math)) {
             MathLinear.spans(math, bold)?.let { spans -> return spans.map { it.copy(math = true) } }
         }
-        val reading = MathLinear.reading(math)
+        val reading = reading(math)
         return listOf(InlineSpan(reading, formula = Formula(math, display = MathLinear.isDisplay(math), text = reading)))
     }
+
+    /** What a screen reader hears for [math]; the word for a formula when it has nothing to read. */
+    private fun reading(math: Element): String = MathLinear.reading(math).ifEmpty { strings.equation }
 
     /**
      * A {{NumBlk}} table: its equations, the last carrying the block's

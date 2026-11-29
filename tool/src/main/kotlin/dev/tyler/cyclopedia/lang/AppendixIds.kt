@@ -64,9 +64,11 @@ object AppendixIds {
             "Notes_and_sources",
             "Sources_and_notes",
         ),
+        // `Sources` stays out, as on en: simple reuses English headings, and
+        // there it can head content (a river's headwaters).
         "simple" to setOf(
             "Related_pages", "References", "Other_websites",
-            "Further_reading", "Sources",
+            "Further_reading",
         ),
         "de" to setOf(
             "Einzelnachweise", "Weblinks", "Literatur", "Siehe_auch",

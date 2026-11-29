@@ -21,6 +21,7 @@ import com.thelightphone.sdk.InitialScreen
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
+import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.rememberKeyboardOptions
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
@@ -148,8 +149,26 @@ class SearchViewModel(private val languagePreference: LanguagePreference) : Ligh
      */
     fun pickLanguage(picked: WikiLanguage) {
         if (picked == language.value) return
+        // Never change wikis under a running request (the badge is disabled
+        // then too): the old wiki's answer would land on the new one.
+        if (mode.value is Mode.Loading) return
         languagePreference.set(picked)
         clearSearch()
+    }
+
+    /** True while the language list is open, so a second tap in the same frame cannot push it twice. */
+    private var choosingLanguage = false
+
+    /** Whether to open the language list now; false when it is already opening. */
+    fun beginChoosingLanguage(): Boolean {
+        if (choosingLanguage) return false
+        choosingLanguage = true
+        return true
+    }
+
+    /** Search is showing again (the list popped, with or without a pick). */
+    override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
+        choosingLanguage = false
     }
 
     /** Clears the query and its results, returning to the idle hint state. */
@@ -308,8 +327,10 @@ class SearchScreen(sealedActivity: SealedLightActivity) :
                     contentDescription = "${strings.language}: ${language.autonym}",
                     enabled = !busy,
                     onClick = {
-                        navigateTo({ activity -> LanguageScreen(activity) }) { picked ->
-                            viewModel.pickLanguage(picked)
+                        if (viewModel.beginChoosingLanguage()) {
+                            navigateTo({ activity -> LanguageScreen(activity) }) { picked ->
+                                viewModel.pickLanguage(picked)
+                            }
                         }
                     },
                 ),

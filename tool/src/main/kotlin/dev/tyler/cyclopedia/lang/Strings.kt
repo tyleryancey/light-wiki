@@ -56,6 +56,8 @@ data class Strings(
     // Notes inside articles
     val equationNotShown: String,
     val inlineEquationNotShown: String,
+    /** A formula's spoken label when it has nothing else to read. */
+    val equation: String,
     val videoNotShown: String,
     val mapCredit: String,
     /** `{1}` the places pinned on a location map, comma-separated. */
@@ -104,7 +106,7 @@ data class Strings(
         "image" to image, "map" to map, "videoStill" to videoStill, "closeImage" to closeImage,
         "pictureFailed" to pictureFailed, "pageOf" to pageOf, "play" to play, "pause" to pause,
         "recordingFailed" to recordingFailed, "recording" to recording,
-        "equationNotShown" to equationNotShown, "inlineEquationNotShown" to inlineEquationNotShown,
+        "equationNotShown" to equationNotShown, "inlineEquationNotShown" to inlineEquationNotShown, "equation" to equation,
         "videoNotShown" to videoNotShown, "mapCredit" to mapCredit, "marked" to marked,
     ) + omissions.all()
 

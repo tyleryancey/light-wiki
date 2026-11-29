@@ -54,6 +54,13 @@ class AppendixIdsTest {
     }
 
     @Test
+    fun `Simple English keeps Sources too, for the same reason`() {
+        // simple reuses English headings, so the same ambiguity holds — and an
+        // ambiguous id stays out (rendering-exclusions §1).
+        assertTrue("Sources" !in AppendixIds.forLanguage(WikiLanguage.byCode("simple")!!))
+    }
+
+    @Test
     fun `no language drops its explanatory-note section`() {
         // Citations and explanatory notes both render as ol.references, so the
         // heading id is the only signal — and getting this backwards deletes

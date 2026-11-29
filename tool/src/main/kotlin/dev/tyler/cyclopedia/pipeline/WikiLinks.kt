@@ -32,19 +32,20 @@ internal object WikiLinks {
         if (path.isEmpty()) return null
         val colon = path.indexOf(':')
         if (colon >= 0) {
-            val namespace = path.substring(0, colon)
+            // MediaWiki percent-encodes non-ASCII names (/wiki/Cat%C3%A9gorie:…),
+            // and the namespace table holds them as written, underscores kept.
+            val namespace = percentDecode(path.substring(0, colon))
             if (namespace in Namespaces.nonArticle(language) || namespace.endsWith("_talk")) return null
         }
         return path
     }
 
     /** Percent-decoded, underscores as spaces; a literal `+` stays a plus. */
-    private fun decode(path: String): String {
-        val decoded = try {
-            URLDecoder.decode(path.replace("+", "%2B"), Charsets.UTF_8)
-        } catch (_: IllegalArgumentException) {
-            path // a malformed escape: the address as written
-        }
-        return decoded.replace('_', ' ').trim()
+    private fun decode(path: String): String = percentDecode(path).replace('_', ' ').trim()
+
+    private fun percentDecode(s: String): String = try {
+        URLDecoder.decode(s.replace("+", "%2B"), Charsets.UTF_8)
+    } catch (_: IllegalArgumentException) {
+        s // a malformed escape: the address as written
     }
 }

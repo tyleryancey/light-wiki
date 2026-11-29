@@ -68,7 +68,7 @@ class StringsTest {
                 "errorOffline" to s.errorOffline, "errorTimeout" to s.errorTimeout, "errorNetwork" to s.errorNetwork,
                 "errorUnknown" to s.errorUnknown, "idleHint" to s.idleHint, "noResults" to s.noResults,
                 "loading" to s.loading, "back" to s.back, "contents" to s.contents, "top" to s.top,
-                "equationNotShown" to s.equationNotShown, "mapCredit" to s.mapCredit,
+                "equationNotShown" to s.equationNotShown, "equation" to s.equation, "mapCredit" to s.mapCredit,
                 "pictureFailed" to s.pictureFailed, "other" to s.omissions.other,
                 "navboxes.one" to s.omissions.navboxes.one,
             )

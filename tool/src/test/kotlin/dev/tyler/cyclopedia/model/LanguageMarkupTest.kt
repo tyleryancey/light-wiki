@@ -4,6 +4,7 @@ import dev.tyler.cyclopedia.lang.Strings
 import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.parser.HtmlTree
 import dev.tyler.cyclopedia.pipeline.ArticlePipeline
+import dev.tyler.cyclopedia.pipeline.DisambigParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -158,6 +159,47 @@ class LanguageMarkupTest {
             doc("de", """<div class="hauptartikel">Siehe <a href="/wiki/Datei:Merkur.jpg" title="Datei:Merkur.jpg">Datei</a> und <a href="/wiki/Kategorie:Planet" title="Kategorie:Planet">Kategorie</a> und <a href="/wiki/Merkur" title="Merkur">Merkur</a>.</div>"""),
         ).single()
         assertEquals(listOf("Merkur"), links(h))
+    }
+
+    @Test
+    fun `a namespace with an accent is matched in its percent-encoded href`() {
+        // MediaWiki writes non-ASCII namespace names percent-encoded: /wiki/Cat%C3%A9gorie:…
+        val fr = hatnotes(
+            doc("fr", """<div class="hatnote">Voir <a href="/wiki/Cat%C3%A9gorie:Plan%C3%A8te" title="Catégorie:Planète">la catégorie</a>, <a href="/wiki/Mod%C3%A8le:Infobox_Plan%C3%A8te" title="Modèle:Infobox Planète">le modèle</a> et <a href="/wiki/Mercure_(plan%C3%A8te)" title="Mercure (planète)">Mercure</a>.</div>"""),
+        ).single()
+        assertEquals(listOf("Mercure (planète)"), links(fr))
+        val pt = hatnotes(
+            doc("pt", """<div class="hatnote">Ver <a href="/wiki/Usu%C3%A1rio:Exemplo" title="Usuário:Exemplo">usuário</a>, <a href="/wiki/Usu%C3%A1rio_Discuss%C3%A3o:Exemplo" title="Usuário Discussão:Exemplo">discussão</a> e <a href="/wiki/Merc%C3%BArio_(planeta)" title="Mercúrio (planeta)">Mercúrio</a>.</div>"""),
+        ).single()
+        assertEquals(listOf("Mercúrio (planeta)"), links(pt))
+    }
+
+    @Test
+    fun `a chooser entry into an accented namespace is not an entry`() {
+        val html = """<div class="mw-parser-output"><ul>""" +
+            """<li><a href="/wiki/Cat%C3%A9gorie:Homonymie" title="Catégorie:Homonymie">Catégorie:Homonymie</a></li>""" +
+            """<li><a href="/wiki/Mercure_(plan%C3%A8te)" title="Mercure (planète)">Mercure</a>, planète</li>""" +
+            "</ul></div>"
+        val entries = DisambigParser.parse(HtmlTree.parse(html), lang("fr")).flatMap { it.entries }
+        assertEquals(listOf("Mercure (planète)"), entries.map { it.title })
+    }
+
+    @Test
+    fun `NavFrame is a navigation box on fi and collapsible content elsewhere`() {
+        val frame = """<div class="NavFrame"><div class="NavHead">Ausklappen</div><div class="NavContent"><p>Inhalt bleibt.</p></div></div>"""
+        val de = doc("de", "<p>Text.</p>$frame")
+        assertTrue("Inhalt bleibt." in text(de), "de keeps a NavFrame's content")
+        assertTrue(de.blocks.none { it is Block.Omission }, "and writes no navigation-box note")
+        val fi = doc("fi", "<p>Teksti.</p>$frame")
+        assertTrue("Inhalt bleibt." !in text(fi), "fi's NavFrame is a navigation box")
+        assertEquals(OmissionKind.NAVBOX, fi.blocks.filterIsInstance<Block.Omission>().single().items.single().kind)
+    }
+
+    @Test
+    fun `a formula with nothing to read is read as the word for one in the page's language`() {
+        val d = doc("de", """<p>Vorher.</p><math display="block"><mrow><mspace width="1em"></mspace></mrow></math>""")
+        val equation = d.blocks.filterIsInstance<Block.Equation>().single()
+        assertEquals(Strings.of(lang("de")).equation, equation.formula.text)
     }
 
     @Test

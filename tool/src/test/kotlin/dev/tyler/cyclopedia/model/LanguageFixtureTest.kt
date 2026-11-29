@@ -72,7 +72,7 @@ class LanguageFixtureTest {
             val language = lang(code)
             val dropped = ArticlePipeline.dropAppendixSections(HtmlTree.parse(articleFixture(slug)), language)
             assertEquals(
-                ArticlePipeline.stripClutter(ArticlePipeline.fixImages(ArticlePipeline.stripLinks(dropped, language))),
+                ArticlePipeline.stripClutter(ArticlePipeline.fixImages(ArticlePipeline.stripLinks(dropped, language)), language),
                 ArticlePipeline.fusedLocalPasses(dropped, language),
                 "$slug: fused pipeline diverged from the sequential passes",
             )

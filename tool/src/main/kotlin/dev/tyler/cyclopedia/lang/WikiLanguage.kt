@@ -36,7 +36,7 @@ data class WikiLanguage(
         // nan->zh-min-nan, rup->roa-rup, sgs->bat-smg, vro->fiu-vro, yue->zh-yue.
         // Deepening the slate must key host off the sitematrix site[].url, never
         // derive it from `code` — this shortcut will silently produce a
-        // nonexistent host for any of those seven. WikiHostsTest pins ALLOWED to
+        // nonexistent host for any of those seven. WikiDataTest pins ALLOWED to
         // literal hosts as partial mitigation, but its failure message
         // prints the actual (wrong) set, so the tempting "fix" is to paste that
         // wrong host back in rather than looking up the real one.

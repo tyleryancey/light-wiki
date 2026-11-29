@@ -122,7 +122,8 @@ hatnote/message-box/`Inline-Template` carve-outs and `sup.reference` in
 | `mw-editsection` | "[edit]" section links |
 | `navbox` | Bottom navigation template boxes — **noted** in place, counted ("3 navigation boxes aren't shown in this reader.") *(v6)* |
 | `vertical-navbox` | Vertical navigation boxes — **noted** as a sidebar *(v6)* |
-| `metadata` | Maintenance / metadata templates — **except** article message boxes (`ambox`), shown as banners *(v6)*; sister-project boxes (`side-box`, `sistersitebox`) are **noted** as boxes of links *(v6)* |
+| `metadata` | Maintenance / metadata templates — **except** article message boxes (`ambox`), shown as banners *(v6)* |
+| `side-box`, `sistersitebox` (+ other wikis' names, §12) | Sister-project boxes — **noted** as boxes of links *(v6)*; since v7 by their own classes (`LINK_BOX_CLASSES`), whether or not they also carry `metadata` |
 | `mw-empty-elt` | Empty placeholder nodes |
 | `noprint` | Print-hidden chrome — **except** inline maintenance tags (`Inline-Template`: "[citation needed]", "[dead link]", "[clarification needed]", "[vague]", …), shown unlinked as muted superscripts *(v6)* |
 | `toc` | Table of contents (the reader has its own) |
@@ -191,8 +192,9 @@ cannot occur by construction (§10.1).
 *Structurally enforced — there is no WebView, no JavaScript, no URL handling.*
 
 Rendering is native Compose over `ArticleDocument`; no HTML, CSS, or script
-ever executes. Network egress is limited to four exact Wikimedia hosts (v5):
-`en.wikipedia.org` (the API), `upload.wikimedia.org` (original files and
+ever executes. Network egress is limited to seventeen exact Wikimedia hosts
+(four in v5; v7): the fourteen language editions' Wikipedias (the API, one
+per reading language), `upload.wikimedia.org` (original files and
 audio), `thumb.wikimedia.org` (article thumbnails, where Wikipedia moved them
 in 2026) and `maps.wikimedia.org` (static map pictures). Every image request rides one shared OkHttp client
 (`WikiHttp` in `data/WikiApi.kt`) whose interceptors assert the allowlist
@@ -419,7 +421,7 @@ of the same five or six articles on every shipped wiki.*
 
 | Wiki | Ids |
 |---|---|
-| simple | `Related_pages`, `References`, `Other_websites`, `Further_reading`, `Sources` |
+| simple | `Related_pages`, `References`, `Other_websites`, `Further_reading` (not `Sources` — ambiguous, as on en) |
 | de | `Einzelnachweise`, `Weblinks`, `Literatur`, `Siehe_auch`, `Quellen`, `Nachweise` |
 | fr | `Notes_et_références`, `Voir_aussi`, `Liens_externes`, `Bibliographie`, `Références`, `Annexes`, `Articles_connexes` |
 | sv | `Se_även`, `Referenser`, `Externa_länkar`, `Vidare_läsning`, `Källor` |
@@ -446,7 +448,10 @@ thinner harvest and deserve a deeper one.
 
 **Non-article namespaces** (`Namespaces.nonArticle`): the English set of §8
 plus each wiki's own names and aliases, from `siteinfo`
-(`tool/scripts/harvest-namespaces.py`). **Known gap:** Spanish Wikipedia
+(`tool/scripts/harvest-namespaces.py`). An href's namespace is
+percent-decoded before the lookup, because MediaWiki writes non-ASCII names
+encoded (`/wiki/Cat%C3%A9gorie:…`); until the review caught it, 84 accented
+names (fr `Catégorie`, pt `Usuário`, …) never matched. **Known gap:** Spanish Wikipedia
 keeps its lists in the `Anexo:` namespace, so a pointer note to an
 `Anexo:` page stays plain text, and search (main namespace only) does not
 find those lists.
@@ -466,8 +471,10 @@ disambiguation icon), and fr's "Article détaillé" banner
 fused pass alike.
 
 **Navigation boxes**, noted like an English `navbox` (`Markup.NAVBOX_CLASSES`):
-`navileiste` (de), `navigatie` (nl), `NavFrame` (fi, and older pages
-anywhere), `navbox-container` (fr).
+`navileiste` (de), `navigatie` (nl), `navbox-container` (fr), and on fi only
+`NavFrame` (`Markup.navboxClasses`) — elsewhere `NavFrame` is the old generic
+collapsible frame, which can hold content, so it renders. The chooser skips
+every wiki's navigation boxes, `NavFrame` included.
 
 **Boxes of links**, noted like a sister-project box (`LINK_BOX_CLASSES`):
 `sisterproject` (de), `interProject`, `interProject-groot`,
@@ -515,7 +522,7 @@ grep -nE "nonArticle|_talk|fun target" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/WikiLinks.kt
 grep -nE "keepLinks|isHatnote|canonicalHatnote|isGermanDisambigBox|disambigLine|LINK" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/ArticlePipeline.kt
-grep -nE "HATNOTE_CLASSES|LOCAL_HATNOTES|NAVBOX_CLASSES|CHROME_CLASS" \
+grep -nE "LOCAL_HATNOTES|NAVBOX_CLASSES|LOCAL_NAVBOXES|CHROME_CLASS" \
   tool/src/main/kotlin/dev/tyler/cyclopedia/lang/Markup.kt
 grep -nE "^        \"[a-z]+\" to setOf" tool/src/main/kotlin/dev/tyler/cyclopedia/lang/AppendixIds.kt
 grep -nE "KNOWN|NOTATIONS" tool/src/main/kotlin/dev/tyler/cyclopedia/math/MathLayout.kt

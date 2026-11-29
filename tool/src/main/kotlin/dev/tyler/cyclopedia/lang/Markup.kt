@@ -7,18 +7,16 @@ package dev.tyler.cyclopedia.lang
  * Paris, Python, Mars, and the Mercury disambiguation page), by class
  * census of the `action=parse` output.
  *
- * Class names never mean something different on another wiki, so the
- * navigation-box and chrome sets apply everywhere; pointer-note classes are
- * kept per wiki because a few of them ("detail", "disambig") are generic
- * words that could turn up elsewhere.
+ * The navigation-box and chrome names are specific enough to apply on every
+ * wiki; pointer-note classes, and the generic `NavFrame`, are kept per wiki
+ * because a few of them ("detail", "disambig") are generic words that could
+ * turn up elsewhere.
  */
 object Markup {
 
-    /** Pointer notes every wiki marks the English way. `rellink` is the older English name, still used on es. */
-    val HATNOTE_CLASSES: Set<String> = setOf("hatnote", "dablink", "rellink")
-
     /**
-     * Each wiki's own pointer-note classes, beyond [HATNOTE_CLASSES]:
+     * Each wiki's own pointer-note classes, beyond the `hatnote`, `dablink`
+     * and older `rellink` (still on es) that every wiki uses:
      * de "→ Hauptartikel:", "Siehe auch:", "X ist eine Weiterleitung auf
      * diesen Artikel"; fi "Tämä artikkeli käsittelee …"; pl "Ten artykuł
      * dotyczy …", "Osobny artykuł:"; da "Hovedartikel:". Two notes are
@@ -37,10 +35,22 @@ object Markup {
 
     /**
      * Navigation boxes under their local names — de `navileiste`, nl
-     * `navigatie`, fi (and older pages anywhere) `NavFrame`, fr
-     * `navbox-container`. Dropped with a note, like an English `navbox`.
+     * `navigatie`, fr `navbox-container`. Dropped with a note, like an
+     * English `navbox`. The disambiguation chooser skips these and every
+     * wiki's own ([LOCAL_NAVBOXES]) as chrome.
      */
-    val NAVBOX_CLASSES: Set<String> = setOf("navbox", "navileiste", "navigatie", "NavFrame", "navbox-container")
+    val NAVBOX_CLASSES: Set<String> = setOf("navbox", "navileiste", "navigatie", "navbox-container")
+
+    /** The navigation-box classes of [language]'s articles: [NAVBOX_CLASSES] and its own. */
+    fun navboxClasses(language: WikiLanguage): Set<String> =
+        LOCAL_NAVBOXES[language.code]?.let { NAVBOX_CLASSES + it } ?: NAVBOX_CLASSES
+
+    /**
+     * fi's navigation boxes are `NavFrame`s. Elsewhere `NavFrame` is the old
+     * generic collapsible frame, which can wrap content rather than
+     * navigation, so it is a navigation box on fi only.
+     */
+    val LOCAL_NAVBOXES: Map<String, Set<String>> = mapOf("fi" to setOf("NavFrame"))
 
     /**
      * Chrome dropped without a note, checked before the pointer-note rule

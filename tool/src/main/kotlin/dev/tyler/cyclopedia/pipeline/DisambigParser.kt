@@ -35,7 +35,7 @@ data class DisambiguationSection(
  */
 object DisambigParser {
 
-    private val NON_ENTRY_CLASSES = Markup.NAVBOX_CLASSES + setOf(
+    private val NON_ENTRY_CLASSES = Markup.NAVBOX_CLASSES + Markup.LOCAL_NAVBOXES.values.flatten() + setOf(
         "sistersitebox", "side-box", "vertical-navbox",
         "toc", "tocright", "metadata", "noprint", "thumb", "mw-editsection",
     )
