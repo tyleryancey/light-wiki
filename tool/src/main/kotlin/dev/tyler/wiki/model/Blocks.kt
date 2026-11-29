@@ -106,7 +106,7 @@ sealed interface Block {
     data class Table(val caption: String?, val rows: List<List<TableCell>>) : Block
 
     /** A display equation: drawn from [formula]; [spans] hold its one-line reading. */
-    data class Equation(val spans: List<InlineSpan>, val formula: Formula) : Block
+    data class Equation(val spans: List<InlineSpan>, val formula: Formula, val label: String? = null) : Block
 
     /** A one-line note standing in for something the tool cannot show. */
     data class Notice(val text: String) : Block

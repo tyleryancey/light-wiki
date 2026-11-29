@@ -18,7 +18,9 @@ nothing the reader leaves out disappears unannounced: dropped sections,
 navigation boxes, sidebars, boxes of links, charts, unknown blocks and media
 it cannot play each leave a note where they were (§1, §2, §9). Hatnotes and
 message boxes are shown; `<pre>`, `<hr>` and paragraph line breaks are kept.
-§11 lists what still does not draw exactly.
+§11 lists what still does not draw exactly. Later the same day, inline
+maintenance tags ("[citation needed]") came back as muted superscripts (§2)
+and `{{NumBlk}}` equations keep their numbers at the right (§11).
 
 - **§1–§4, §7–§8 are code-enforced** (auditable against the cited location).
 - **§5–§6 are structurally enforced** — the WebView-era enforcement points
@@ -100,8 +102,8 @@ the table itself.
 
 ## 2. Removed elements — article pipeline
 *Enforced: `ArticlePipeline.stripClutter` → `CLUTTER_CLASSES` (+ the
-hatnote/message-box carve-out and `sup.reference` in `isClutter`; the notes
-come from `omissionFor`).*
+hatnote/message-box/`Inline-Template` carve-outs and `sup.reference` in
+`isClutter`; the notes come from `omissionFor`).*
 
 | Class / rule | What it is |
 |---|---|
@@ -110,7 +112,7 @@ come from `omissionFor`).*
 | `vertical-navbox` | Vertical navigation boxes — **noted** as a sidebar *(v6)* |
 | `metadata` | Maintenance / metadata templates — **except** article message boxes (`ambox`), shown as banners *(v6)*; sister-project boxes (`side-box`, `sistersitebox`) are **noted** as boxes of links *(v6)* |
 | `mw-empty-elt` | Empty placeholder nodes |
-| `noprint` | Print-hidden chrome (includes inline maintenance tags such as "[citation needed]") |
+| `noprint` | Print-hidden chrome — **except** inline maintenance tags (`Inline-Template`: "[citation needed]", "[dead link]", "[clarification needed]", "[vague]", …), shown unlinked as muted superscripts *(v6)* |
 | `toc` | Table of contents (the reader has its own) |
 | `sup.reference` | Inline citation markers ("[1]", "[2]") |
 | `redirectMsg` | "(Redirected from X)" messages |
@@ -360,12 +362,16 @@ Honest limits of the 2D layout, so nobody has to rediscover them:
 - **No line breaking inside a formula.** Display math shrinks to 70% and
   scrolls; an inline formula wider than the line is scaled to fit.
 - **Color is gray:** `mathcolor` terms are muted, like every color here.
-- **Equation numbers from `{{NumBlk}}`** ("(Eq. 1)") are dropped with the
-  table they sit in; the equation itself is kept.
+- **Equation numbers** are kept only where `{{NumBlk}}` sets them: the
+  last cell without math becomes the number at the right of the equation,
+  parenthesized as the page shows it ("(Eq.1)"), outside the sideways
+  scroll. An equation the layout cannot draw keeps its number in its note.
+  A number typed into the formula itself (`\tag`, an `mlabeledtr`) sits at
+  the right of its row, as above.
 - **Silently left out** (chrome, not content, so no note): edit links,
-  citation markers, inline maintenance tags ("[citation needed]"), the table
-  of contents (the reader has its own), the "(Redirected from …)" line,
-  duplicate coordinates, and small inline icons and flags.
+  citation markers, the table of contents (the reader has its own), the
+  "(Redirected from …)" line, duplicate coordinates, and small inline icons
+  and flags.
 - **Readings for screen readers** are the one-line form; a table reads
   token by token.
 
@@ -376,7 +382,7 @@ Honest limits of the 2D layout, so nobody has to rediscover them:
 Cross-check this doc against code from the repo root:
 
 ```sh
-grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|utm_|reference" \
+grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|Inline-Template|utm_|reference" \
   tool/src/main/kotlin/dev/tyler/wiki/pipeline/ArticlePipeline.kt
 grep -nE "NON_ENTRY_CLASSES|NON_ARTICLE_NAMESPACES|isArticleLink" \
   tool/src/main/kotlin/dev/tyler/wiki/pipeline/DisambigParser.kt

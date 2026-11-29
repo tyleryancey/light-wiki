@@ -120,6 +120,12 @@ class FixtureExtractionTest {
     }
 
     @Test
+    fun `fourier transform keeps its equation numbers in order`() {
+        val labels = extract("fourier-transform").blocks.filterIsInstance<Block.Equation>().mapNotNull { it.label }
+        assertEquals(listOf("(Eq.1)", "(Eq.2)"), labels.take(2))
+    }
+
+    @Test
     fun `math fixtures leave no equation unshown`() {
         for (slug in listOf(
             "matrix-mathematics", "absolute-value", "system-of-linear-equations", "stokes-theorem", "actuarial-notation",

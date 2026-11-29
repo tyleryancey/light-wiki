@@ -364,7 +364,7 @@ private fun EquationView(block: Block.Equation, scalePercent: Int) {
         return
     }
     val body = bodySize(scalePercent)
-    BoxWithConstraints(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 1f.gridUnitsAsDp())
@@ -372,7 +372,26 @@ private fun EquationView(block: Block.Equation, scalePercent: Int) {
                 top = (body * ArticleTypography.EQUATION_SPACING_EM).textDp(),
                 bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp(),
             ),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        EquationBody(block, box, Modifier.weight(1f))
+        // The number stays put at the right, outside the sideways scroll, as the page sets it.
+        block.label?.let { label ->
+            Text(
+                text = label,
+                style = bodyStyle(ArticleTypography.BODY_EM, scalePercent),
+                maxLines = 1,
+                modifier = Modifier.padding(start = (body * ArticleTypography.EQUATION_LABEL_GAP_EM).textDp()),
+            )
+        }
+    }
+}
+
+/** The drawn formula: centered when it fits (after shrinking to [MathLayout.MIN_DISPLAY_SCALE]), else scrolled sideways. */
+@Composable
+private fun EquationBody(block: Block.Equation, box: MathBox, modifier: Modifier) {
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier) {
         val available = constraints.maxWidth.toFloat()
         val scale = MathLayout.displayScale(box.width, available)
         val w = box.width * scale

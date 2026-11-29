@@ -182,7 +182,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                     el.name == "table" && "ambox" in el.classes -> banner(el)?.let(out::add)
                     // Numbered-equation tables hold one display equation plus
                     // "(Eq.N)" chrome — the math comes out, the table does not.
-                    el.name == "table" && "numblk" in el.classes -> extractMathWithin(el, out)
+                    el.name == "table" && "numblk" in el.classes -> numberedEquation(el, out)
                     el.name == "table" && "infobox" in el.classes -> extractInfobox(el)?.let(out::add)
                     el.name == "table" -> extractTable(el)?.let(out::add)
                     el.name == "div" && ("hatnote" in el.classes || "dablink" in el.classes) -> {
@@ -260,6 +260,44 @@ data class ArticleDocument(val blocks: List<Block>) {
             }
             val reading = MathLinear.reading(math)
             return listOf(InlineSpan(reading, formula = Formula(math, display = false, text = reading)))
+        }
+
+        /**
+         * A {{NumBlk}} table: its equations, the last carrying the block's
+         * number ("(Eq.1)") — the text of the last cell that holds no math,
+         * parenthesized as the page shows it.
+         */
+        private fun numberedEquation(table: Element, out: MutableList<Block>) {
+            val start = out.size
+            extractMathWithin(table, out)
+            if (out.size == start) return
+            val label = cellsOf(table)
+                .lastOrNull { cell -> HtmlNodes.findFirst(cell) { it.name == "math" } == null }
+                ?.let(::inlineText)
+                ?.takeIf { it.isNotEmpty() }
+                ?: return
+            val shown = if (label.startsWith("(") && label.endsWith(")")) label else "($label)"
+            out[out.lastIndex] = when (val last = out.last()) {
+                is Block.Equation -> last.copy(label = shown)
+                is Block.Notice -> Block.Notice("${last.text} $shown")
+                else -> last
+            }
+        }
+
+        /** The `<td>`s under [root], document order; a cell's own contents are not searched for more. */
+        private fun cellsOf(root: Element): List<Element> {
+            val cells = ArrayList<Element>()
+            val stack = ArrayDeque<HtmlNode>()
+            for (i in root.children.indices.reversed()) stack.addLast(root.children[i])
+            while (stack.isNotEmpty()) {
+                val n = stack.removeLast() as? Element ?: continue
+                if (n.name == "td") {
+                    cells.add(n)
+                    continue
+                }
+                for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
+            }
+            return cells
         }
 
         /** Every `<math>` under [root] (document order, iterative) as an equation block. */
@@ -555,6 +593,8 @@ data class ArticleDocument(val blocks: List<Block>) {
             val inSpan: Boolean = false,
             /** Inside a {{math}}/{{mvar}} template (`span.texhtml`): set in the math face, as Wikipedia does. */
             val math: Boolean = false,
+            /** Inside an inline maintenance tag ("[citation needed]"): an aside, shown muted. */
+            val muted: Boolean = false,
         )
 
         /** Block-ish elements that start a new line in label/value text. */
@@ -587,8 +627,11 @@ data class ArticleDocument(val blocks: List<Block>) {
                 hlist: Boolean = f.hlist,
                 inSpan: Boolean = f.inSpan,
                 math: Boolean = f.math,
+                muted: Boolean = f.muted,
             ) {
-                for (i in children.indices.reversed()) stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan, math))
+                for (i in children.indices.reversed()) {
+                    stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan, math, muted))
+                }
             }
 
             for (i in nodes.indices.reversed()) {
@@ -597,7 +640,9 @@ data class ArticleDocument(val blocks: List<Block>) {
             while (stack.isNotEmpty()) {
                 val frame = stack.removeLast()
                 when (val n = frame.node) {
-                    is TextNode -> pieces.add(InlineSpan(n.text, frame.bold, frame.italic, frame.script, math = frame.math))
+                    is TextNode -> pieces.add(
+                        InlineSpan(n.text, frame.bold, frame.italic, frame.script, muted = frame.muted, math = frame.math),
+                    )
                     is Element -> {
                         val hlist = frame.hlist || "hlist" in n.classes
                         when {
@@ -609,6 +654,10 @@ data class ArticleDocument(val blocks: List<Block>) {
                             "texhtml" in n.classes -> push(
                                 n.children, frame, italic = frame.italic || "mvar" in n.classes, hlist = hlist,
                                 inSpan = true, math = true,
+                            )
+                            "Inline-Template" in n.classes -> push(
+                                n.children, frame, script = if (n.name == "sup") Script.SUPER else frame.script,
+                                hlist = hlist, muted = true,
                             )
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
@@ -706,6 +755,7 @@ data class ArticleDocument(val blocks: List<Block>) {
          */
         private fun inlineText(el: Element, breaks: Boolean = false): String {
             val text = inlineSpans(el.children, breaks = breaks).joinToString("") { span ->
+                if (span.muted) return@joinToString span.text
                 when (span.script) {
                     Script.SUPER -> scriptText(span.text, SUPERS, "^")
                     Script.SUB -> scriptText(span.text, SUBS, "_")

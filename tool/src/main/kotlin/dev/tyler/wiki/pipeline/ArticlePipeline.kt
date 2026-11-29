@@ -221,6 +221,9 @@ object ArticlePipeline {
         // Hatnotes ("Main article: …", "For other uses, see …") and article
         // message boxes are shown, links stripped; "metadata" would drop them.
         if ("hatnote" in classes || "dablink" in classes || "ambox" in classes) return false
+        // Inline maintenance tags ("[citation needed]", "[dead link]") are
+        // "noprint", but they say something about the sentence they follow.
+        if ("Inline-Template" in classes) return false
         if (classes.any { it in CLUTTER_CLASSES }) return true
         return el.name == "sup" && "reference" in classes
     }

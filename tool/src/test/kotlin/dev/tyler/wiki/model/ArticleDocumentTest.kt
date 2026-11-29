@@ -692,6 +692,49 @@ class ArticleDocumentTest {
         assertTrue(doc.blocks.single() is Block.Equation)
     }
 
+    // --- Maintenance tags and equation numbers ---
+
+    @Test
+    fun `inline maintenance tags are kept as muted superscript marks`() {
+        val doc = extract("""<p>Mercury is toxic.<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">&#91;<i><a href="/wiki/Wikipedia:Citation_needed"><span title="This claim needs references. (May 2026)">citation needed</span></a></i>&#8202;&#93;</sup> More.</p>""")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        val tag = spans.filter { it.muted }
+        assertEquals("[citation needed\u200A]", tag.joinToString("") { it.text })
+        assertTrue(tag.all { it.script == Script.SUPER })
+        assertFalse(spans.first().muted, "the sentence itself is not muted")
+        assertTrue(spans.last().text.endsWith("More."))
+    }
+
+    @Test
+    fun `maintenance tags in plain-text places read as brackets, not carets`() {
+        val doc = extract("""<table><tr><th>Claim</th></tr><tr><td>Toxic<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">&#91;<i><a href="/wiki/Wikipedia:Citation_needed"><span title="This claim needs references. (May 2026)">citation needed</span></a></i>&#8202;&#93;</sup></td></tr></table>""")
+        val cell = (doc.blocks.single() as Block.Table).rows[1][0].text
+        assertEquals("Toxic[citation needed\u200A]", cell)
+    }
+
+    @Test
+    fun `numbered equations keep their number beside them`() {
+        val doc = extract(
+            """<table role="presentation" class="numblk"><tbody><tr><td class="nowrap"><p>$emc2</p></td><td></td>""" +
+                """<td class="nowrap"><span id="math_Eq.1" class="reference nourlexpansion" style="font-weight:bold;">Eq.1</span></td></tr></tbody></table>""",
+        )
+        val eq = doc.blocks.single() as Block.Equation
+        assertEquals("(Eq.1)", eq.label)
+    }
+
+    @Test
+    fun `an equation number already in parentheses is not wrapped twice`() {
+        val doc = extract(
+            """<table class="numblk"><tr><td></td><td>$emc2</td><td class="nowrap"><b>(2.1)</b></td></tr></table>""",
+        )
+        assertEquals("(2.1)", (doc.blocks.single() as Block.Equation).label)
+    }
+
+    @Test
+    fun `display equations outside a numbered block have no number`() {
+        assertNull((extract("<dl><dd>$emc2</dd></dl>").blocks.single() as Block.Equation).label)
+    }
+
     // --- What the reader leaves out says so ---
 
     private fun omission(doc: ArticleDocument): Block.Omission = doc.blocks.filterIsInstance<Block.Omission>().single()

@@ -441,6 +441,17 @@ class ArticlePipelineTest {
         assertEquals(emptyList(), elementsNamed(out, "a"))
     }
 
+    @Test
+    fun `inline maintenance tags survive while other print-hidden chrome drops`() {
+        val out = process(
+            """<p>Toxic.<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">&#91;<i><a href="/wiki/Wikipedia:Citation_needed"><span title="This claim needs references. (May 2026)">citation needed</span></a></i>&#8202;&#93;</sup> <span class="noprint">NOPRINT_CHROME</span></p>""",
+        )
+        val text = flatText(out)
+        assertTrue("[citation needed" in text, text)
+        assertFalse("NOPRINT_CHROME" in text)
+        assertEquals(emptyList(), elementsNamed(out, "a"))
+    }
+
     // --- Omission markers: what is left out says so, in place ---
 
     private fun omissions(root: dev.tyler.wiki.parser.HtmlNode): List<Pair<String?, String?>> =
