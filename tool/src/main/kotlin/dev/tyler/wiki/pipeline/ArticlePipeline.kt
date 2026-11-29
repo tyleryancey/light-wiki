@@ -339,7 +339,7 @@ object ArticlePipeline {
                 isClutter(child) -> omissionFor(child)?.let(out::add)
                 depth > MAX_DEPTH -> out.add(fixMediaAttrs(child).copy(children = emptyList()))
                 isHatnote(child) -> keepLinks(child, depth).let { kept ->
-                    out.add(kept.copy(children = fusedChildren(kept.children, depth + 1)))
+                    out.add(fixMediaAttrs(kept).copy(children = fusedChildren(kept.children, depth + 1)))
                 }
                 else -> out.add(fixMediaAttrs(child).copy(children = fusedChildren(child.children, depth + 1)))
             }

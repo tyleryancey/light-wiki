@@ -94,7 +94,8 @@ sealed interface Block {
         val height: Int?,
         val caption: String?,
         val kind: FigureKind = FigureKind.IMAGE,
-        val marker: Marker? = null,
+        /** Pins on a map, as fractions of its width and height. */
+        val markers: List<Marker> = emptyList(),
         /** The page's description of the picture, read aloud when there is no caption. */
         val alt: String? = null,
     ) : Block

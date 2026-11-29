@@ -485,6 +485,15 @@ class ArticlePipelineTest {
     }
 
     @Test
+    fun `talk pages, drafts and other non-article namespaces stay plain`() {
+        val hrefs = listOf("Help_talk:IPA", "Draft:Foo", "Portal_talk:Foo", "File_talk:X.jpg", "TimedText:X.webm", "Event:Foo", "Talk:Pi")
+        val out = process(
+            """<div class="hatnote">""" + hrefs.joinToString(" ") { """<a href="/wiki/$it" title="${it.replace('_', ' ')}">$it</a>""" } + "</div>",
+        )
+        assertEquals(emptyList(), elementsNamed(out, ArticlePipeline.LINK).map { it.attrs["data-title"] })
+    }
+
+    @Test
     fun `a link to a section of another article opens that article`() {
         val out = process("""<div class="hatnote">Main article: <a href="/wiki/Pi#History" title="Pi">History of pi</a></div>""")
         assertEquals(listOf("Pi"), elementsNamed(out, ArticlePipeline.LINK).map { it.attrs["data-title"] })

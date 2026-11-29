@@ -14,7 +14,7 @@ internal object WikiLinks {
         "File", "Image", "Media", "Wikipedia", "WP", "Help",
         "Category", "Template", "Special", "Portal", "Talk", "User",
         "User_talk", "Wikipedia_talk", "Template_talk", "Category_talk",
-        "MediaWiki", "MediaWiki_talk", "Module",
+        "MediaWiki", "MediaWiki_talk", "Module", "Draft", "TimedText", "Event", "Gadget", "Gadget_definition",
     )
 
     /** True for a link to an article on this wiki: not another wiki, a missing page, or a non-article namespace. */
@@ -36,7 +36,10 @@ internal object WikiLinks {
         val path = href.removePrefix("/wiki/").substringBefore('#')
         if (path.isEmpty()) return null
         val colon = path.indexOf(':')
-        if (colon >= 0 && path.substring(0, colon) in NON_ARTICLE_NAMESPACES) return null
+        if (colon >= 0) {
+            val namespace = path.substring(0, colon)
+            if (namespace in NON_ARTICLE_NAMESPACES || namespace.endsWith("_talk")) return null
+        }
         return path
     }
 

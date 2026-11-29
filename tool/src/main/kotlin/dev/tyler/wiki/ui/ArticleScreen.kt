@@ -46,6 +46,8 @@ import dev.tyler.wiki.ui.render.BlockRenderer
 import dev.tyler.wiki.ui.render.Images
 import dev.tyler.wiki.ui.render.RenderPlan
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -118,7 +120,8 @@ class ArticleViewModel(
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val direction = WheelPaging.direction(keyCode) ?: return false
         if (!wheel.value.value) return false
-        _pages.tryEmit(direction)
+        // Turns while the article loads are used up, not saved to land as page jumps later.
+        if (mode.value is Mode.Loaded) _pages.tryEmit(direction)
         return true
     }
 
@@ -211,10 +214,17 @@ class ArticleScreen(
         LaunchedEffect(Unit) {
             viewModel.pages.collect { direction ->
                 if (overlay != null) return@collect // the wheel turns article pages, not overlay pages
+                if (listState.layoutInfo.totalItemsCount == 0) return@collect // nothing laid out yet
                 val linePx = with(density) {
                     (ArticleTypography.spFor(ArticleTypography.BODY_EM, scale) * ArticleTypography.BODY_LINE_HEIGHT).sp.toPx()
                 }
-                listState.scrollBy(direction * WheelPaging.distance(listState.layoutInfo.viewportSize.height, linePx))
+                try {
+                    listState.scrollBy(direction * WheelPaging.distance(listState.layoutInfo.viewportSize.height, linePx))
+                } catch (e: CancellationException) {
+                    // A finger dragging the article outranks a page turn and cancels it.
+                    // Drop that turn and keep listening — unless this effect itself is ending.
+                    currentCoroutineContext().ensureActive()
+                }
             }
         }
 

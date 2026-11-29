@@ -108,8 +108,8 @@ fun BlockRenderer(
             when (item) {
                 is RenderPlan.Item.Whole -> when (val block = item.block) {
                     is Block.Heading -> HeadingBlock(block, scalePercent)
-                    is Block.Paragraph -> ParagraphBlock(block, item.blockIndex == leadIndex, scalePercent)
-                    is Block.Blockquote -> BlockquoteView(block, scalePercent)
+                    is Block.Paragraph -> ParagraphBlock(block, item.blockIndex == leadIndex, scalePercent, onLinkTap)
+                    is Block.Blockquote -> BlockquoteView(block, scalePercent, onLinkTap)
                     is Block.Hatnote -> HatnoteView(block, scalePercent, onLinkTap)
                     is Block.Figure -> BodyFigure(block, scalePercent, onImageTap)
                     is Block.Audio -> AudioView(block, audioState, scalePercent, onAudioTap)
@@ -117,7 +117,7 @@ fun BlockRenderer(
                     is Block.Table -> TableView(block, scalePercent)
                     is Block.Equation -> EquationView(block, scalePercent)
                     is Block.Notice -> NoticeView(block.text, scalePercent)
-                    is Block.Banner -> BannerView(block, scalePercent)
+                    is Block.Banner -> BannerView(block, scalePercent, onLinkTap)
                     is Block.Preformatted -> PreformattedView(block, scalePercent)
                     is Block.Divider -> DividerView(scalePercent)
                     is Block.Omission -> OmissionView(block, scalePercent)
@@ -128,6 +128,7 @@ fun BlockRenderer(
                     index = item.item,
                     scalePercent = scalePercent,
                     lastInList = item.item == item.list.items.lastIndex,
+                    onLinkTap = onLinkTap,
                 )
             }
         }
@@ -185,8 +186,13 @@ private fun mutedStyle(em: Float, scalePercent: Int): TextStyle =
  * (`formula<i>`) whose content [RichText] supplies.
  */
 @Composable
-private fun annotated(spans: List<InlineSpan>, onLink: (String) -> Unit = {}): AnnotatedString {
+private fun annotated(spans: List<InlineSpan>, onLink: ((String) -> Unit)? = null): AnnotatedString {
     val muted = LightThemeTokens.colors.contentSecondary
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(textDecoration = TextDecoration.Underline),
+        // The press shows at once; the article opens after its disambiguation check.
+        pressedStyle = SpanStyle(textDecoration = TextDecoration.Underline, background = muted.copy(alpha = 0.3f)),
+    )
     return buildAnnotatedString {
         spans.forEachIndexed { index, span ->
             if (span.formula != null) {
@@ -194,9 +200,10 @@ private fun annotated(spans: List<InlineSpan>, onLink: (String) -> Unit = {}): A
                 return@forEachIndexed
             }
             // A hatnote link: underlined (never colored), announced as a link, opens its article.
-            val link = span.link
-            if (link != null) {
-                pushLink(LinkAnnotation.Clickable(tag = link, styles = LINK_STYLES) { onLink(link) })
+            // Without a handler it is plain text — never an underline that does nothing.
+            val link = span.link?.takeIf { onLink != null }
+            if (link != null && onLink != null) {
+                pushLink(LinkAnnotation.Clickable(tag = link, styles = linkStyles) { onLink(link) })
             }
             pushStyle(
                 SpanStyle(
@@ -219,8 +226,6 @@ private fun annotated(spans: List<InlineSpan>, onLink: (String) -> Unit = {}): A
     }
 }
 
-private val LINK_STYLES = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline))
-
 private fun formulaSlot(index: Int) = "formula$index"
 
 /**
@@ -235,7 +240,7 @@ private fun RichText(
     style: TextStyle,
     modifier: Modifier = Modifier,
     textAlign: TextAlign? = null,
-    onLink: (String) -> Unit = {},
+    onLink: ((String) -> Unit)? = null,
 ) {
     if (spans.none { it.formula != null }) {
         Text(text = annotated(spans, onLink), style = style, modifier = modifier, textAlign = textAlign)
@@ -284,7 +289,7 @@ private fun InlineRichText(
     style: TextStyle,
     modifier: Modifier,
     textAlign: TextAlign?,
-    onLink: (String) -> Unit = {},
+    onLink: ((String) -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier = modifier) {
         val inline = inlineFormulas(spans, style, constraints.maxWidth.toFloat())
@@ -357,7 +362,7 @@ private fun HeadingBlock(block: Block.Heading, scalePercent: Int) {
                 top = (size * ArticleTypography.HEADING_TOP_EM).textDp(),
                 bottom = (size * ArticleTypography.HEADING_BOTTOM_EM).textDp(),
             )
-            .semantics { heading() }, // screen readers can move heading to heading
+            .semantics(mergeDescendants = true) { heading() }, // one node a screen reader calls a heading
     ) {
         Text(
             text = block.text,
@@ -376,10 +381,11 @@ private fun HeadingBlock(block: Block.Heading, scalePercent: Int) {
 }
 
 @Composable
-private fun ParagraphBlock(block: Block.Paragraph, isLead: Boolean, scalePercent: Int) {
+private fun ParagraphBlock(block: Block.Paragraph, isLead: Boolean, scalePercent: Int, onLinkTap: (String) -> Unit) {
     val em = if (isLead) ArticleTypography.LEAD_EM else ArticleTypography.BODY_EM
     RichText(
         spans = block.spans,
+        onLink = onLinkTap, // a cross-reference note ("see …") can sit inside a paragraph
         style = bodyStyle(em, scalePercent),
         modifier = Modifier
             .fillMaxWidth()
@@ -388,7 +394,7 @@ private fun ParagraphBlock(block: Block.Paragraph, isLead: Boolean, scalePercent
     )
 }
 
-/** "Main article: …", "Not to be confused with …": a small italic aside that orients and links nowhere. */
+/** "Main article: …", "Not to be confused with …": a small italic aside whose links open the articles it names. */
 @Composable
 private fun HatnoteView(block: Block.Hatnote, scalePercent: Int, onLinkTap: (String) -> Unit) {
     RichText(
@@ -481,7 +487,7 @@ private fun EquationBody(box: MathBox, description: String, modifier: Modifier) 
 
 /** An article message box ("This article needs additional citations"): framed, muted, unlinked. */
 @Composable
-private fun BannerView(block: Block.Banner, scalePercent: Int) {
+private fun BannerView(block: Block.Banner, scalePercent: Int, onLinkTap: (String) -> Unit) {
     val body = bodySize(scalePercent)
     Box(
         modifier = Modifier
@@ -491,6 +497,7 @@ private fun BannerView(block: Block.Banner, scalePercent: Int) {
     ) {
         RichText(
             spans = block.spans,
+            onLink = onLinkTap,
             style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent),
             modifier = Modifier
                 .fillMaxWidth()
@@ -551,7 +558,7 @@ private fun OmissionView(block: Block.Omission, scalePercent: Int) {
 }
 
 @Composable
-private fun BlockquoteView(block: Block.Blockquote, scalePercent: Int) {
+private fun BlockquoteView(block: Block.Blockquote, scalePercent: Int, onLinkTap: (String) -> Unit) {
     val body = bodySize(scalePercent)
     // The May css bar is full-strength ink (`--ink`), not the muted rule color.
     // Drawn behind the text rather than sized by an IntrinsicSize.Min row: a
@@ -561,6 +568,7 @@ private fun BlockquoteView(block: Block.Blockquote, scalePercent: Int) {
     val bar = 0.15f.gridUnitsAsDp()
     RichText(
         spans = block.spans,
+        onLink = onLinkTap,
         style = bodyStyle(ArticleTypography.BODY_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
         modifier = Modifier
             .fillMaxWidth()
@@ -574,7 +582,13 @@ private fun BlockquoteView(block: Block.Blockquote, scalePercent: Int) {
 // --- Lists ------------------------------------------------------------------
 
 @Composable
-private fun ListRowView(list: Block.ListBlock, index: Int, scalePercent: Int, lastInList: Boolean) {
+private fun ListRowView(
+    list: Block.ListBlock,
+    index: Int,
+    scalePercent: Int,
+    lastInList: Boolean,
+    onLinkTap: (String) -> Unit,
+) {
     val body = bodySize(scalePercent)
     val blockEnd = if (lastInList) {
         Modifier.padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp())
@@ -587,16 +601,16 @@ private fun ListRowView(list: Block.ListBlock, index: Int, scalePercent: Int, la
             .padding(horizontal = 1f.gridUnitsAsDp())
             .then(blockEnd),
     ) {
-        ListItemTree(list.items[index], marker(list.ordered, index, depth = 0), depth = 0, scalePercent)
+        ListItemTree(list.items[index], marker(list.ordered, index, depth = 0), depth = 0, scalePercent, onLinkTap)
     }
 }
 
 /** An item and everything nested under it, each level indented (to a cap), each list numbered its own way. */
 @Composable
-private fun ListItemTree(item: ListItem, marker: String, depth: Int, scalePercent: Int) {
-    ListItemRow(item, marker, indentEm = minOf(depth, MAX_VISUAL_DEPTH) * ArticleTypography.LIST_INDENT_EM, scalePercent)
+private fun ListItemTree(item: ListItem, marker: String, depth: Int, scalePercent: Int, onLinkTap: (String) -> Unit) {
+    ListItemRow(item, marker, indentEm = minOf(depth, MAX_VISUAL_DEPTH) * ArticleTypography.LIST_INDENT_EM, scalePercent, onLinkTap)
     item.children.forEachIndexed { childIndex, child ->
-        ListItemTree(child, marker(item.childrenOrdered, childIndex, depth + 1), depth + 1, scalePercent)
+        ListItemTree(child, marker(item.childrenOrdered, childIndex, depth + 1), depth + 1, scalePercent, onLinkTap)
     }
 }
 
@@ -607,7 +621,7 @@ private fun marker(ordered: Boolean, index: Int, depth: Int): String = when {
 }
 
 @Composable
-private fun ListItemRow(item: ListItem, marker: String, indentEm: Float, scalePercent: Int) {
+private fun ListItemRow(item: ListItem, marker: String, indentEm: Float, scalePercent: Int, onLinkTap: (String) -> Unit) {
     val body = bodySize(scalePercent)
     Row(
         modifier = Modifier
@@ -625,6 +639,7 @@ private fun ListItemRow(item: ListItem, marker: String, indentEm: Float, scalePe
         )
         RichText(
             spans = item.spans,
+            onLink = onLinkTap,
             style = bodyStyle(ArticleTypography.BODY_EM, scalePercent),
         )
     }
@@ -696,12 +711,14 @@ private fun FigureContent(
                         colorFilter = GRAYSCALE,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    figure.marker?.let { pin ->
+                    if (figure.markers.isNotEmpty()) {
                         Canvas(modifier = Modifier.matchParentSize()) {
-                            val center = Offset(pin.x * size.width, pin.y * size.height)
                             val r = size.minDimension * 0.025f + 2f
-                            drawCircle(color = paper, radius = r * 1.6f, center = center)
-                            drawCircle(color = ink, radius = r, center = center)
+                            for (pin in figure.markers) {
+                                val center = Offset(pin.x * size.width, pin.y * size.height)
+                                drawCircle(color = paper, radius = r * 1.6f, center = center)
+                                drawCircle(color = ink, radius = r, center = center)
+                            }
                         }
                     }
                 }

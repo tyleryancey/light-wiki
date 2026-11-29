@@ -33,7 +33,7 @@ layout (§11).
 - **§10 records the v1 resolutions** of v3's open decisions.
 
 Source files (all under `tool/src/main/kotlin/dev/tyler/wiki/`):
-`pipeline/ArticlePipeline.kt` · `pipeline/DisambigParser.kt` ·
+`pipeline/ArticlePipeline.kt` · `pipeline/DisambigParser.kt` · `pipeline/WikiLinks.kt` ·
 `model/ArticleDocument.kt` · `model/Blocks.kt` (`Omissions`) · `model/MathLinear.kt` ·
 `model/TableGrid.kt` · `math/MathLayout.kt` · `math/Shapes.kt`.
 
@@ -132,7 +132,7 @@ switch) are skipped at block level as they already were inline; the older
 
 **No longer removed (v6):** `hatnote` and `dablink` — every pointer note
 ("Main article: …", "For other uses, see …", "Not to be confused with …") is
-shown as a small italic aside, its links stripped (§10.3).
+shown as a small italic aside; its links to other articles are tappable since 2026-11-29 (§3), all others stripped (§10.3).
 
 ---
 
@@ -219,8 +219,8 @@ history.
 ---
 
 ## 8. Disambiguation-page exclusions
-*Enforced: `DisambigParser` (`NON_ENTRY_CLASSES`, `NON_ARTICLE_NAMESPACES`,
-`isArticleLink`). Runs on the RAW tree — disambig pages skip the article
+*Enforced: `DisambigParser` (`NON_ENTRY_CLASSES`) and `WikiLinks`
+(`NON_ARTICLE_NAMESPACES`, `isArticleLink`, shared with the hatnote links). Runs on the RAW tree — disambig pages skip the article
 pipeline.*
 
 - Skipped chrome (`NON_ENTRY_CLASSES`): `sistersitebox`, `side-box`, `navbox`,
@@ -240,7 +240,9 @@ pipeline.*
   non-article namespaces (`NON_ARTICLE_NAMESPACES`): `File`, `Image`, `Media`,
   `Wikipedia`, `WP`, `Help`, `Category`, `Template`, `Special`, `Portal`,
   `Talk`, `User`, `User_talk`, `Wikipedia_talk`, `Template_talk`,
-  `Category_talk`, `MediaWiki`, `MediaWiki_talk`, `Module`.
+  `Category_talk`, `MediaWiki`, `MediaWiki_talk`, `Module`, `Draft`,
+  `TimedText`, `Event`, `Gadget`, `Gadget_definition` — and any namespace
+  ending in `_talk` *(2026-11-29)*.
 
 ---
 
@@ -315,7 +317,7 @@ anything else that would have shown readers something is noted in place
    neutrals are table chrome and stay unshaded. Glyph substitution is not
    needed.
 3. **"Not to be confused" hatnote carve-out** → **v5: implemented** (§2);
-   **v6: widened** — every hatnote is shown, unlinked (Tyler, 2026-11-29).
+   **v6: widened** — every hatnote is shown (Tyler, 2026-11-29); its links to other articles are tappable (§3), all others stripped.
 4. **Galleries** → **v5: kept**, as a vertical stack of figures with their
    captions — never a carousel.
 5. **Math** → **v6: drawn in two dimensions** (§9, §11). The v5 record
@@ -401,8 +403,12 @@ Cross-check this doc against code from the repo root:
 ```sh
 grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|Inline-Template|utm_|reference" \
   tool/src/main/kotlin/dev/tyler/wiki/pipeline/ArticlePipeline.kt
-grep -nE "NON_ENTRY_CLASSES|NON_ARTICLE_NAMESPACES|isArticleLink" \
+grep -nE "NON_ENTRY_CLASSES|isArticleLink" \
   tool/src/main/kotlin/dev/tyler/wiki/pipeline/DisambigParser.kt
+grep -nE "NON_ARTICLE_NAMESPACES|_talk|fun target" \
+  tool/src/main/kotlin/dev/tyler/wiki/pipeline/WikiLinks.kt
+grep -nE "keepLinks|isHatnote|LINK" \
+  tool/src/main/kotlin/dev/tyler/wiki/pipeline/ArticlePipeline.kt
 grep -nE "KNOWN|NOTATIONS" tool/src/main/kotlin/dev/tyler/wiki/math/MathLayout.kt
 grep -nE "TRANSPARENT_CONTAINERS|INLINE_ELEMENTS|MAX_DEPTH|MIN_MEDIA_PX|Notices|OmissionKind|BANNER_SKIP" \
   tool/src/main/kotlin/dev/tyler/wiki/model/ArticleDocument.kt

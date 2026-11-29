@@ -181,12 +181,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                             ?: note(OmissionKind.TIMELINE),
                     )
                     el.name == "table" && "ambox" in el.classes -> banner(el)?.let(out::add)
-                    // The older thumb markup some templates still emit: a figure in all but name.
-                    el.name == "div" && "thumb" in el.classes -> mediaOrNote(
-                        el,
-                        HtmlNodes.findFirst(el) { "thumbcaption" in it.classes }?.let { inlineText(it).takeIf(String::isNotEmpty) },
-                        out,
-                    )
+                    el.name == "div" && "thumb" in el.classes -> extractThumb(el, out)
                     // Numbered-equation tables hold one display equation plus
                     // "(Eq.N)" chrome — the math comes out, the table does not.
                     el.name == "table" && "numblk" in el.classes -> numberedEquation(el, out)
@@ -370,6 +365,71 @@ data class ArticleDocument(val blocks: List<Block>) {
             mediaOrNote(figure, caption, out)
         }
 
+        /**
+         * The older thumb markup some templates still emit. A multiple-image
+         * box shows every picture with its own caption, the shared caption
+         * under the last one; a location map keeps all its pins and names the
+         * places; any other thumb is one figure.
+         */
+        private fun extractThumb(thumb: Element, out: MutableList<Block>) {
+            val singles = elementsWithClass(thumb, "tsingle")
+            if (singles.isNotEmpty()) {
+                val shared = HtmlNodes.findFirst(thumb, skip = { "tsingle" in it.classes }) { "thumbcaption" in it.classes }
+                    ?.let(::captionText)
+                singles.forEachIndexed { i, single ->
+                    val own = HtmlNodes.findFirst(single) { "thumbcaption" in it.classes }?.let(::captionText)
+                    mediaOrNote(single, if (i == singles.lastIndex) joinCaptions(own, shared) else own, out)
+                }
+                return
+            }
+            val caption = HtmlNodes.findFirst(thumb) { "thumbcaption" in it.classes }?.let(::captionText)
+            if ("locmap" in thumb.classes) {
+                val pins = elementsWithClass(thumb, "od")
+                if (pins.isNotEmpty()) locationMap(thumb, pins, caption)?.let { out.add(it); return }
+            }
+            mediaOrNote(thumb, caption, out)
+        }
+
+        /** A location map: its picture, a dot per pin, and the pins' names after the caption. */
+        private fun locationMap(thumb: Element, pins: List<Element>, caption: String?): Block.Figure? {
+            val img = HtmlNodes.findFirst(thumb, skip = { "od" in it.classes }) { it.name == "img" } ?: return null
+            val markers = pins.mapNotNull { markerOf(it.attrs["style"]) }
+            val names = pins.mapNotNull { pin ->
+                HtmlNodes.findFirst(pin) { it.classes.any { c -> c in PIN_LABELS } }?.let(::captionText)
+            }
+            val marked = names.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "Marked: ", postfix = ".")
+            return figureOf(img, joinCaptions(caption, marked), markers)
+        }
+
+        /** Where a location map sets a pin's name: left, right, above, below. */
+        private val PIN_LABELS = setOf("pl", "pr", "pt", "pb")
+
+        private fun captionText(el: Element): String? = inlineText(el).takeIf(String::isNotEmpty)
+
+        /** Two captions as one, a full stop between them when the first has none. */
+        private fun joinCaptions(first: String?, second: String?): String? = when {
+            first == null -> second
+            second == null -> first
+            first.last() in ".!?" -> "$first $second"
+            else -> "$first. $second"
+        }
+
+        /** Elements under [root] carrying [cls], document order; a match is not searched inside. */
+        private fun elementsWithClass(root: Element, cls: String): List<Element> {
+            val found = ArrayList<Element>()
+            val stack = ArrayDeque<HtmlNode>()
+            for (i in root.children.indices.reversed()) stack.addLast(root.children[i])
+            while (stack.isNotEmpty()) {
+                val n = stack.removeLast() as? Element ?: continue
+                if (cls in n.classes) {
+                    found.add(n)
+                    continue
+                }
+                for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
+            }
+            return found
+        }
+
         /** What [root] shows — a sound, a picture, a video still — or a note saying what was there. */
         private fun mediaOrNote(root: Element, caption: String?, out: MutableList<Block>) {
             HtmlNodes.findFirst(root) { it.name == "audio" }?.let { audio ->
@@ -400,7 +460,7 @@ data class ArticleDocument(val blocks: List<Block>) {
             return figureOf(img, caption)
         }
 
-        private fun figureOf(img: Element, caption: String?, marker: Marker? = null): Block.Figure? {
+        private fun figureOf(img: Element, caption: String?, markers: List<Marker> = emptyList()): Block.Figure? {
             val src = img.attrs["src"]?.takeIf { it.isNotBlank() } ?: return null
             return Block.Figure(
                 src = src,
@@ -408,7 +468,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                 height = img.attrs["height"]?.toIntOrNull(),
                 caption = caption,
                 kind = if (isMapSrc(src)) FigureKind.MAP else FigureKind.IMAGE,
-                marker = marker,
+                markers = markers,
                 alt = img.attrs["alt"]?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
@@ -534,7 +594,7 @@ data class ArticleDocument(val blocks: List<Block>) {
             val caption = HtmlNodes.findFirst(tr) { "infobox-caption" in it.classes }
                 ?.let { inlineText(it).takeIf(String::isNotEmpty) }
             val marker = HtmlNodes.findFirst(tr) { "od" in it.classes }?.let { markerOf(it.attrs["style"]) }
-            val figure = figureOf(img, caption, marker) ?: return null
+            val figure = figureOf(img, caption, listOfNotNull(marker)) ?: return null
             // A Kartographer caption calls the map interactive; here it is a still picture.
             return if (figure.kind == FigureKind.MAP) figure.copy(caption = figure.caption?.let(::stillMapCaption)) else figure
         }
@@ -677,7 +737,9 @@ data class ArticleDocument(val blocks: List<Block>) {
                             )
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
-                            n.name == "math" -> pieces.addAll(inlineMath(n, frame.bold))
+                            n.name == "math" -> pieces.addAll(
+                                inlineMath(n, frame.bold).map { if (frame.link != null) it.copy(link = frame.link) else it },
+                            )
                             n.name == ArticlePipeline.LINK -> push(n.children, frame, hlist = hlist, link = n.attrs["data-title"])
                             n.name == ArticlePipeline.OMITTED -> {
                                 val line = (omissionOf(n) as Block.Omission).lines.joinToString(" ")
@@ -687,7 +749,10 @@ data class ArticleDocument(val blocks: List<Block>) {
                             n.name == "br" -> {
                                 val newLine = breaks || (lineBreaks && !frame.inSpan)
                                 pieces.add(
-                                    InlineSpan(if (newLine) "$LINE" else " ", frame.bold, frame.italic, muted = frame.muted, math = frame.math),
+                                    InlineSpan(
+                                        if (newLine) "$LINE" else " ", frame.bold, frame.italic,
+                                        muted = frame.muted, math = frame.math, link = frame.link,
+                                    ),
                                 )
                             }
                             (n.name == "ul" || n.name == "ol") && (excludeNestedLists || "gallery" in n.classes) -> {}

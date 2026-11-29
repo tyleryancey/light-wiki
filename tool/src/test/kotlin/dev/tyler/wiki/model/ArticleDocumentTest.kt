@@ -339,7 +339,7 @@ class ArticleDocumentTest {
         )
         val media = doc.blocks.filterIsInstance<Block.InfoboxCard>().single().entries.filterIsInstance<InfoboxEntry.Media>().single()
         assertEquals("https://upload.wikimedia.org/map.png", media.figure.src, "the pin is not the picture")
-        assertEquals(Marker(0.25f, 0.4f), media.figure.marker)
+        assertEquals(listOf(Marker(0.25f, 0.4f)), media.figure.markers)
     }
 
     @Test
@@ -771,6 +771,27 @@ class ArticleDocumentTest {
     }
 
     @Test
+    fun `a link keeps its target across a formula and a line break`() {
+        val doc = extract(
+            """<div class="hatnote">See <a href="/wiki/Pi" title="Pi">Pi <math><mi>x</mi></math></a> and """ +
+                """<a href="/wiki/Foo" title="Foo">Foo<br>Bar</a>.</div>""",
+        )
+        val spans = (doc.blocks.single() as Block.Hatnote).spans
+        assertEquals("Pi x", spans.filter { it.link == "Pi" }.joinToString("") { it.text })
+        assertEquals(listOf("Foo Bar"), spans.filter { it.link == "Foo" }.map { it.text })
+    }
+
+    @Test
+    fun `a cross-reference inside a paragraph keeps its link`() {
+        val doc = extract(
+            """<p>Mercury is toxic <span role="note" class="hatnote navigation-not-searchable crossreference">(see """ +
+                """<a href="/wiki/Mercury_poisoning" title="Mercury poisoning">Mercury poisoning</a>)</span>.</p>""",
+        )
+        val links = (doc.blocks.single() as Block.Paragraph).spans.mapNotNull { it.link }
+        assertEquals(listOf("Mercury poisoning"), links)
+    }
+
+    @Test
     fun `body text never carries a link`() {
         val doc = extract("""<p>A <a href="/wiki/Circle" title="Circle">circle</a>.</p>""")
         assertTrue((doc.blocks.single() as Block.Paragraph).spans.all { it.link == null })
@@ -798,6 +819,50 @@ class ArticleDocumentTest {
         val figure = doc.blocks.single() as Block.Figure
         assertEquals("https://thumb.wikimedia.org/pi.gif", figure.src)
         assertEquals("An illustration of the value of pi", figure.caption)
+    }
+
+    @Test
+    fun `a multiple-image box shows every picture with its own caption`() {
+        val doc = extract(
+            """<div class="thumb tmulti floatright"><div class="thumbinner multiimageinner">""" +
+                """<div class="trow"><div class="tsingle"><div class="thumbimage"><span typeof="mw:File"><img src="//thumb.wikimedia.org/a.jpg" width="200" height="100"></span></div>""" +
+                """<div class="thumbcaption">First</div></div></div>""" +
+                """<div class="trow"><div class="tsingle"><div class="thumbimage"><span typeof="mw:File"><img src="//thumb.wikimedia.org/b.jpg" width="200" height="80"></span></div>""" +
+                """<div class="thumbcaption">Second</div></div></div></div></div>""",
+        )
+        val figures = doc.blocks.map { it as Block.Figure }
+        assertEquals(
+            listOf("https://thumb.wikimedia.org/a.jpg" to "First", "https://thumb.wikimedia.org/b.jpg" to "Second"),
+            figures.map { it.src to it.caption },
+        )
+    }
+
+    @Test
+    fun `a multiple-image box's shared caption goes under its last picture`() {
+        val doc = extract(
+            """<div class="thumb tmulti"><div class="thumbinner multiimageinner"><div class="trow">""" +
+                """<div class="tsingle"><div class="thumbimage"><img src="//thumb.wikimedia.org/a.jpg" width="114" height="119"></div></div>""" +
+                """<div class="tsingle"><div class="thumbimage"><img src="//thumb.wikimedia.org/b.jpg" width="170" height="119"></div></div></div>""" +
+                """<div class="trow"><div class="thumbcaption">The red and blue sinusoids</div></div></div></div>""",
+        )
+        assertEquals(listOf(null, "The red and blue sinusoids"), doc.blocks.map { (it as Block.Figure).caption })
+    }
+
+    @Test
+    fun `a location map keeps every pin and names the places`() {
+        val doc = extract(
+            """<div class="locmap noresize thumb floatright"><div class="thumbinner"><div style="position:relative;width:300px">""" +
+                """<span typeof="mw:File"><img alt="Mines" src="//thumb.wikimedia.org/americas.png" width="300" height="339"></span>""" +
+                """<div class="od notheme" style="top:12.5%;left:90%"><div class="id"><img alt="Idrija" src="//thumb.wikimedia.org/pin.png" width="8" height="8"></div>""" +
+                """<div class="pl"><div><a href="/wiki/Idrija" title="Idrija">Idrija</a></div></div></div>""" +
+                """<div class="od notheme" style="top:50%;left:25%"><div class="id"><img alt="Oruro" src="//thumb.wikimedia.org/pin.png" width="8" height="8"></div>""" +
+                """<div class="pr"><div><a href="/wiki/Oruro" title="Oruro">Oruro</a></div></div></div>""" +
+                """</div><div class="thumbcaption">Silver mines (crossed pickaxes)</div></div></div>""",
+        )
+        val map = doc.blocks.single() as Block.Figure
+        assertEquals("https://thumb.wikimedia.org/americas.png", map.src)
+        assertEquals(listOf(Marker(0.9f, 0.125f), Marker(0.25f, 0.5f)), map.markers)
+        assertEquals("Silver mines (crossed pickaxes). Marked: Idrija, Oruro.", map.caption)
     }
 
     @Test
