@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.pipeline
 
+import dev.tyler.cyclopedia.lang.Markup
 import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.parser.HtmlNode
 import dev.tyler.cyclopedia.parser.HtmlNode.Element
@@ -34,8 +35,8 @@ data class DisambiguationSection(
  */
 object DisambigParser {
 
-    private val NON_ENTRY_CLASSES = setOf(
-        "sistersitebox", "side-box", "navbox", "vertical-navbox",
+    private val NON_ENTRY_CLASSES = Markup.NAVBOX_CLASSES + setOf(
+        "sistersitebox", "side-box", "vertical-navbox",
         "toc", "tocright", "metadata", "noprint", "thumb", "mw-editsection",
     )
 

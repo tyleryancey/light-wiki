@@ -1,6 +1,7 @@
 package dev.tyler.cyclopedia.pipeline
 
 import dev.tyler.cyclopedia.lang.AppendixIds
+import dev.tyler.cyclopedia.lang.Markup
 import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.parser.HtmlNode
 import dev.tyler.cyclopedia.parser.HtmlNode.Element
@@ -39,9 +40,8 @@ object ArticlePipeline {
      * banners. Navigation boxes, sidebars and boxes of links still drop, but
      * leave an [OMITTED] marker behind ([omissionFor]).
      */
-    private val CLUTTER_CLASSES = setOf(
+    private val CLUTTER_CLASSES = Markup.NAVBOX_CLASSES + setOf(
         "mw-editsection",
-        "navbox",
         "vertical-navbox",
         "metadata",
         "mw-empty-elt",
@@ -51,6 +51,7 @@ object ArticlePipeline {
         "sidebar",
         "portalbox",
         "mw-cite-backlink", // the "^" jump-back link at the head of every kept note
+        "mw-editsection-like", // the "[edit]" after an excerpt's "This section is an excerpt from …"
         // Coordinates print twice (degrees-minutes-seconds, then decimal); the
         // page's TemplateStyles hide the second copy, and the lexer drops
         // those styles, so the hiding happens here.
@@ -123,7 +124,8 @@ object ArticlePipeline {
                     when {
                         // Unwrap: the anchor's children take its place.
                         child is Element && child.name == "a" -> (recurse(child, depth + 1) as Element).children
-                        child is Element && isHatnote(child) -> listOf(recurse(keepLinks(child, depth + 1, language), depth + 1))
+                        child is Element && isHatnote(canonicalHatnote(child, language)) ->
+                            listOf(recurse(keepLinks(canonicalHatnote(child, language), depth + 1, language), depth + 1))
                         else -> listOf(recurse(child, depth + 1))
                     }
                 },
@@ -132,6 +134,51 @@ object ArticlePipeline {
 
     /** A pointer note ("For other uses, see …", "Main article: …"): the one place links are followed. */
     private fun isHatnote(el: Element): Boolean = "hatnote" in el.classes || "dablink" in el.classes
+
+    /**
+     * [el] as the `div.hatnote` every later step knows, when it is a pointer
+     * note in this wiki's own markup ([Markup.hatnoteClasses], es's
+     * `rellink`, and three shapes below); otherwise [el] unchanged. Only
+     * `div` and `dl` are ever rewritten, so the image and media rules never
+     * see a changed element.
+     */
+    internal fun canonicalHatnote(el: Element, language: WikiLanguage): Element {
+        if (el.name != "div" && el.name != "dl") return el
+        val classes = el.classes
+        if ("hatnote" in classes || "dablink" in classes) return el
+        if (el.name == "dl") {
+            val dd = disambigLine(el) ?: return el
+            return Element("div", mapOf("class" to "hatnote"), dd.children)
+        }
+        val note = "rellink" in classes ||
+            classes.any { it in Markup.hatnoteClasses(language) } ||
+            isGermanDisambigBox(el, language) ||
+            (language.code == "fr" && "bandeau-section" in classes && "bandeau-niveau-information" in classes)
+        if (!note) return el
+        return el.copy(attrs = LinkedHashMap(el.attrs).also { it["class"] = (classes + "hatnote").joinToString(" ") })
+    }
+
+    /**
+     * de's "Der Titel dieses Artikels ist mehrdeutig …" box. It shares its
+     * classes with the excellent-article seal and the spoken-article box;
+     * only the pointer note wraps its text in `role="navigation"`.
+     */
+    private fun isGermanDisambigBox(el: Element, language: WikiLanguage): Boolean =
+        language.code == "de" && "hintergrundfarbe1" in el.classes &&
+            HtmlNodes.findFirst(el) { it.name == "div" && it.attrs["role"] == "navigation" } != null
+
+    /**
+     * An indented line that opens with the disambiguation icon — da's "For
+     * alternative betydninger, se …" (`<dl><dd>` with the icon first): its
+     * `<dd>`, or null for any other definition list.
+     */
+    private fun disambigLine(dl: Element): Element? {
+        val elements = dl.children.filterIsInstance<Element>()
+        val dd = elements.singleOrNull()?.takeIf { it.name == "dd" } ?: return null
+        val first = dd.children.firstOrNull { it is Element || (it is TextNode && it.text.isNotBlank()) } as? Element ?: return null
+        val icon = if (first.name == "img") first else HtmlNodes.findFirst(first) { it.name == "img" } ?: return null
+        return dd.takeIf { icon.attrs["src"]?.contains("Disambig", ignoreCase = true) == true }
+    }
 
     /**
      * [hatnote] with each link to an article turned into an [LINK] element
@@ -211,14 +258,24 @@ object ArticlePipeline {
 
     private fun isClutter(el: Element): Boolean {
         val classes = el.classes
+        // Chrome first: some of it carries a hatnote class (fr's quality label).
+        if (classes.any { it in Markup.CHROME_CLASSES || it.startsWith(Markup.CHROME_CLASS_PREFIX) }) return true
         // Hatnotes ("Main article: …", "For other uses, see …") and article
         // message boxes are shown, links stripped; "metadata" would drop them.
         if ("hatnote" in classes || "dablink" in classes || "ambox" in classes) return false
         // Inline maintenance tags ("[citation needed]", "[dead link]") are
         // "noprint", but they say something about the sentence they follow.
         if ("Inline-Template" in classes) return false
-        if (classes.any { it in CLUTTER_CLASSES }) return true
-        return el.name == "sup" && "reference" in classes
+        if (classes.any { it in CLUTTER_CLASSES || it in LINK_BOX_CLASSES }) return true
+        if (el.name != "sup") return false
+        // fr wraps a reference in its own bracket superscripts — <sup>[</sup><sup class=reference>…</sup><sup>]</sup>
+        // — which would outlive the reference as a stray "[]".
+        return "reference" in classes || isBracketSup(el)
+    }
+
+    private fun isBracketSup(el: Element): Boolean {
+        val only = el.children.singleOrNull() as? TextNode ?: return false
+        return only.text.trim().let { it == "[" || it == "]" }
     }
 
     /** The marker a dropped element leaves behind, when it had a visible presence on the page. */
@@ -226,14 +283,21 @@ object ArticlePipeline {
         val classes = el.classes
         return when {
             "sidebar" in classes || "vertical-navbox" in classes -> marker("sidebar", sidebarTitle(el))
-            "navbox" in classes -> marker("navbox", firstWithClass(el) { it == "navbox-title" }?.let(::visibleText).orEmpty())
+            classes.any { it in Markup.NAVBOX_CLASSES } ->
+                marker("navbox", firstWithClass(el) { it == "navbox-title" }?.let(::visibleText).orEmpty())
             classes.any { it in LINK_BOX_CLASSES } -> marker("links", "")
             else -> null
         }
     }
 
-    /** Sister-project and portal boxes: a box of links, noted as such. */
-    private val LINK_BOX_CLASSES = setOf("side-box", "sistersitebox", "portalbox")
+    /**
+     * Sister-project and portal boxes: a box of links, noted as such — under
+     * de's (`sisterproject`) and nl's (`interProject`) names as well.
+     */
+    private val LINK_BOX_CLASSES = setOf(
+        "side-box", "sistersitebox", "portalbox",
+        "sisterproject", "interProject", "interProject-groot", "interProjectTemplate",
+    )
 
     private fun marker(kind: String, label: String): Element =
         Element(OMITTED, mapOf("data-kind" to kind, "data-label" to label))
@@ -295,7 +359,10 @@ object ArticlePipeline {
 
     private fun fusedChildren(children: List<HtmlNode>, depth: Int, language: WikiLanguage): List<HtmlNode> {
         val out = ArrayList<HtmlNode>(children.size)
-        for (child in children) {
+        for (original in children) {
+            // A wiki's own pointer-note markup becomes div.hatnote before the
+            // clutter check, exactly where the sequential link pass does it.
+            val child = if (original is Element) canonicalHatnote(original, language) else original
             when {
                 child !is Element -> out.add(child)
                 child.name == "a" -> {
@@ -320,8 +387,9 @@ object ArticlePipeline {
     // --- Pass 5: infobox reflow ----------------------------------------
 
     private fun reflowInfobox(root: Element): Element {
-        val infobox = HtmlNodes.findFirst(root, includeSelf = true) { it.name == "table" && "infobox" in it.classes }
-            ?: return root
+        val infobox = HtmlNodes.findFirst(root, includeSelf = true) {
+            (it.name == "table" && "infobox" in it.classes) || (it.name == "div" && INFOBOX_V3 in it.classes)
+        } ?: return root
         val container = HtmlNodes.contentRoot(root)
         val lead = container.children.firstOrNull {
             it is Element && it.name == "p" && hasNonBlankText(it)
@@ -339,6 +407,9 @@ object ArticlePipeline {
             el.copy(children = out)
         }
     }
+
+    /** fr's infobox: a `div`, not a table (its class arrives entity-encoded, `infobox&#95;v3`, and is decoded by the lexer). */
+    internal const val INFOBOX_V3 = "infobox_v3"
 
     private fun hasNonBlankText(el: Element): Boolean {
         val stack = ArrayDeque<HtmlNode>()

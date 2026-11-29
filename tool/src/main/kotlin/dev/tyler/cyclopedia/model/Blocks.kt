@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.model
 
+import dev.tyler.cyclopedia.lang.Strings
 import dev.tyler.cyclopedia.parser.HtmlNode.Element
 
 /** Baseline position of an inline run: ordinary, superscript, or subscript. */
@@ -11,7 +12,7 @@ data class InlineSpan(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val script: Script = Script.NONE,
-    /** Secondary color — used for the "[equation not shown]" note and similar asides. */
+    /** Secondary color — used for the equation-not-shown note and similar asides. */
     val muted: Boolean = false,
     /** Set in the math (serif) face: part of a flat formula drawn as text. */
     val math: Boolean = false,
@@ -122,7 +123,7 @@ sealed interface Block {
      * Adjacent ones share one note, one line per kind.
      */
     data class Omission(val items: List<Omitted>) : Block {
-        val lines: List<String> get() = Omissions.lines(items)
+        fun lines(strings: Strings = Strings.EN): List<String> = Omissions.lines(items, strings)
     }
 }
 
@@ -131,47 +132,39 @@ enum class OmissionKind { SECTION, NAVBOX, SIDEBAR, LINKS, CHART, TIMELINE, AUDI
 /** One thing left out; [label] is a section or sidebar title where there is one. */
 data class Omitted(val kind: OmissionKind, val label: String = "")
 
-/** The wording of omission notes: plain, in the reader's voice, one line per kind. */
+/** The wording of omission notes: plain, in the reader's voice, one line per kind, in the reading language. */
 object Omissions {
-    private const val TAIL = "shown in this reader."
+    fun lines(items: List<Omitted>, strings: Strings = Strings.EN): List<String> =
+        items.groupBy { it.kind }.map { (kind, group) -> line(kind, group, strings) }
 
-    fun lines(items: List<Omitted>): List<String> =
-        items.groupBy { it.kind }.map { (kind, group) -> line(kind, group) }
-
-    private fun line(kind: OmissionKind, group: List<Omitted>): String {
+    private fun line(kind: OmissionKind, group: List<Omitted>, strings: Strings): String {
         val n = group.size
-        fun counted(one: String, many: String) = if (n == 1) "$one isn't $TAIL" else "$n $many aren't $TAIL"
+        val words = strings.omissions
         return when (kind) {
             OmissionKind.SECTION -> {
                 val names = group.map { it.label }.filter { it.isNotBlank() }
+                    .map { if (strings.quoteSections) strings.quoted(it) else it }
                 when {
-                    names.size != n -> counted("A section", "sections")
-                    n == 1 -> "The ${names[0]} section isn't $TAIL"
-                    else -> "The ${names.dropLast(1).joinToString(", ")} and ${names.last()} sections aren't $TAIL"
+                    names.size != n -> strings.count(words.sections, n)
+                    n == 1 -> strings.fill(words.sectionNamed, names[0])
+                    else -> strings.fill(words.sectionsNamed, strings.joinList(names))
                 }
             }
             OmissionKind.SIDEBAR -> {
-                val names = group.map { it.label }.filter { it.isNotBlank() }.map { "“$it”" }
+                val names = group.map { it.label }.filter { it.isNotBlank() }.map(strings::quoted)
                 when {
-                    names.size != n -> counted("A sidebar", "sidebars")
-                    n == 1 -> "The sidebar ${names[0]} isn't $TAIL"
-                    else -> "The sidebars ${names.dropLast(1).joinToString(", ")} and ${names.last()} aren't $TAIL"
+                    names.size != n -> strings.count(words.sidebars, n)
+                    n == 1 -> strings.fill(words.sidebarNamed, names[0])
+                    else -> strings.fill(words.sidebarsNamed, strings.joinList(names))
                 }
             }
-            OmissionKind.NAVBOX -> counted("A navigation box", "navigation boxes")
-            OmissionKind.LINKS -> counted("A box of links", "boxes of links")
-            OmissionKind.CHART -> counted("A chart", "charts")
-            OmissionKind.TIMELINE -> counted("A timeline", "timelines")
-            OmissionKind.AUDIO -> counted("An audio clip", "audio clips")
-            OmissionKind.VIDEO -> counted("A video", "videos")
-            OmissionKind.OTHER -> "Part of the article here isn't $TAIL"
+            OmissionKind.NAVBOX -> strings.count(words.navboxes, n)
+            OmissionKind.LINKS -> strings.count(words.linkBoxes, n)
+            OmissionKind.CHART -> strings.count(words.charts, n)
+            OmissionKind.TIMELINE -> strings.count(words.timelines, n)
+            OmissionKind.AUDIO -> strings.count(words.audioClips, n)
+            OmissionKind.VIDEO -> strings.count(words.videos, n)
+            OmissionKind.OTHER -> words.other
         }
     }
-}
-
-object Notices {
-    const val EQUATION = "Equation not shown: it is too complex to display here."
-    const val INLINE_EQUATION = "[equation not shown]"
-    const val VIDEO = "Video not shown."
-    const val MAP_CREDIT = "Map data © OpenStreetMap contributors"
 }

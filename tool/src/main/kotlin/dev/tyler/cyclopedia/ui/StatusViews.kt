@@ -35,7 +35,7 @@ internal fun ErrorRetry(message: String, onRetry: () -> Unit) {
             modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
         )
         LightText(
-            text = "RETRY",
+            text = LocalStrings.current.retry,
             variant = LightTextVariant.Detail,
             modifier = Modifier
                 .padding(horizontal = 1f.gridUnitsAsDp())

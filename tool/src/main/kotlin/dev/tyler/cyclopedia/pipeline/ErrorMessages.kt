@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.pipeline
 
+import dev.tyler.cyclopedia.lang.Strings
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -12,9 +13,9 @@ import java.net.UnknownHostException
  * Order matters: more specific subclasses of [IOException] are checked before
  * the generic IOException branch.
  */
-fun friendlyErrorMessage(e: Throwable): String = when (e) {
-    is UnknownHostException -> "Can't reach Wikipedia. Check your connection."
-    is SocketTimeoutException -> "Wikipedia took too long to respond. Try again."
-    is IOException -> "Network problem. Check your connection and try again."
-    else -> "Something went wrong. Try again."
+fun friendlyErrorMessage(e: Throwable, strings: Strings = Strings.EN): String = when (e) {
+    is UnknownHostException -> strings.errorOffline
+    is SocketTimeoutException -> strings.errorTimeout
+    is IOException -> strings.errorNetwork
+    else -> strings.errorUnknown
 }

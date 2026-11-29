@@ -20,6 +20,7 @@ object CyclopediaGraph {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile private var scale: ScalePreference? = null
+    @Volatile private var language: LanguagePreference? = null
 
     /**
      * The one A/A preference for the process. The SDK hands a DataStore to
@@ -28,4 +29,9 @@ object CyclopediaGraph {
     @Synchronized
     fun scalePreference(store: DataStore<Preferences>): ScalePreference =
         scale ?: ScalePreference(appScope, store).also { scale = it }
+
+    /** The one reading-language preference for the process; Search, the first screen, supplies the store. */
+    @Synchronized
+    fun languagePreference(store: DataStore<Preferences>): LanguagePreference =
+        language ?: LanguagePreference(appScope, store).also { language = it }
 }

@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.model
 
+import dev.tyler.cyclopedia.lang.Strings
 import dev.tyler.cyclopedia.parser.HtmlNodes
 import dev.tyler.cyclopedia.parser.HtmlTree
 import dev.tyler.cyclopedia.pipeline.ArticlePipeline
@@ -605,7 +606,7 @@ class ArticleDocumentTest {
     @Test
     fun `an equation that cannot be drawn leaves a note saying so`() {
         val doc = extract("<p>Consider</p><dl><dd>$longDivision</dd></dl><p>next.</p>")
-        assertEquals(Block.Notice(Notices.EQUATION), doc.blocks[1])
+        assertEquals(Block.Notice(Strings.EN.equationNotShown), doc.blocks[1])
         assertEquals(3, doc.blocks.size)
     }
 
@@ -639,7 +640,7 @@ class ArticleDocumentTest {
         val doc = extract("<p>The division $inline is exact.</p>")
         val spans = (doc.blocks.single() as Block.Paragraph).spans
         assertEquals("The division [equation not shown] is exact.", spans.joinToString("") { it.text })
-        assertTrue(spans.single { it.text == Notices.INLINE_EQUATION }.muted)
+        assertTrue(spans.single { it.text == Strings.EN.inlineEquationNotShown }.muted)
     }
 
     @Test
@@ -913,7 +914,7 @@ class ArticleDocumentTest {
             """<ul class="gallery"><li class="gallerybox"><div class="thumb"><video width="220" height="124">""" +
                 """<source src="https://upload.wikimedia.org/v.webm"></video></div><div class="gallerytext">Launch</div></li></ul>""",
         )
-        assertEquals(listOf("A video isn't shown in this reader."), (doc.blocks.single() as Block.Omission).lines)
+        assertEquals(listOf("A video isn't shown in this reader."), (doc.blocks.single() as Block.Omission).lines())
     }
 
     @Test
@@ -948,14 +949,14 @@ class ArticleDocumentTest {
         assertEquals(listOf("Paragraph", "Omission"), doc.blocks.map { it::class.simpleName })
         assertEquals(
             listOf("The See also, References and External links sections aren't shown in this reader."),
-            omission(doc).lines,
+            omission(doc).lines(),
         )
     }
 
     @Test
     fun `a single dropped section reads in the singular`() {
         val doc = extract("<p>Body.</p><h2 id=\"References\">References</h2><ol><li>r</li></ol>")
-        assertEquals(listOf("The References section isn't shown in this reader."), omission(doc).lines)
+        assertEquals(listOf("The References section isn't shown in this reader."), omission(doc).lines())
     }
 
     @Test
@@ -981,8 +982,8 @@ class ArticleDocumentTest {
         )
         val notes = doc.blocks.filterIsInstance<Block.Omission>()
         assertEquals(listOf("Omission", "Paragraph", "Omission"), doc.blocks.map { it::class.simpleName })
-        assertEquals(listOf("The sidebar “Part of a series on Pollution” isn't shown in this reader."), notes[0].lines)
-        assertEquals(listOf("3 navigation boxes aren't shown in this reader."), notes[1].lines)
+        assertEquals(listOf("The sidebar “Part of a series on Pollution” isn't shown in this reader."), notes[0].lines())
+        assertEquals(listOf("3 navigation boxes aren't shown in this reader."), notes[1].lines())
     }
 
     @Test
@@ -991,7 +992,7 @@ class ArticleDocumentTest {
         val doc = extract("<p>a</p>${bar("Anarchism")}${bar("Individualism")}<p>b</p>")
         assertEquals(
             listOf("The sidebars “Anarchism” and “Individualism” aren't shown in this reader."),
-            omission(doc).lines,
+            omission(doc).lines(),
         )
     }
 
@@ -1009,7 +1010,7 @@ class ArticleDocumentTest {
                 "A navigation box isn't shown in this reader.",
                 "The References section isn't shown in this reader.",
             ),
-            omission(doc).lines,
+            omission(doc).lines(),
         )
     }
 
@@ -1017,13 +1018,13 @@ class ArticleDocumentTest {
     fun `an unknown block with visible content is noted, an empty one is not`() {
         val doc = extract("<p>Before.</p><widget>Some interactive thing</widget><link rel=\"x\"><meta name=\"y\"><p>After.</p>")
         assertEquals(listOf("Paragraph", "Omission", "Paragraph"), doc.blocks.map { it::class.simpleName })
-        assertEquals(listOf("Part of the article here isn't shown in this reader."), omission(doc).lines)
+        assertEquals(listOf("Part of the article here isn't shown in this reader."), omission(doc).lines())
     }
 
     @Test
     fun `charts are named as such`() {
         val chart = extract("<p>a</p><svg><text>Revenue</text></svg><p>b</p>")
-        assertEquals(listOf("A chart isn't shown in this reader."), omission(chart).lines)
+        assertEquals(listOf("A chart isn't shown in this reader."), omission(chart).lines())
     }
 
     @Test
@@ -1033,7 +1034,7 @@ class ArticleDocumentTest {
         )
         assertEquals("https://upload.wikimedia.org/wikipedia/en/timeline/t.png", (drawn.blocks[1] as Block.Figure).src)
         val missing = extract("<p>a</p><div class=\"timeline-wrapper\"><map name=\"m\"></map></div><p>b</p>")
-        assertEquals(listOf("A timeline isn't shown in this reader."), omission(missing).lines)
+        assertEquals(listOf("A timeline isn't shown in this reader."), omission(missing).lines())
     }
 
     @Test
@@ -1041,7 +1042,7 @@ class ArticleDocumentTest {
         val doc = extract(
             "<p>a</p><figure><video width=\"320\"><source src=\"https://upload.wikimedia.org/v.webm\"></video><figcaption>Launch</figcaption></figure><p>b</p>",
         )
-        assertEquals(listOf("A video isn't shown in this reader."), omission(doc).lines)
+        assertEquals(listOf("A video isn't shown in this reader."), omission(doc).lines())
     }
 
     @Test
@@ -1101,8 +1102,8 @@ class ArticleDocumentTest {
         )
         assertEquals(listOf("Omission", "Paragraph", "Omission"), doc.blocks.map { it::class.simpleName })
         assertEquals(listOf(InlineSpan("nested para")), (doc.blocks[1] as Block.Paragraph).spans)
-        assertEquals(listOf("Part of the article here isn't shown in this reader."), (doc.blocks[0] as Block.Omission).lines)
-        assertEquals(listOf("An audio clip isn't shown in this reader."), (doc.blocks[2] as Block.Omission).lines)
+        assertEquals(listOf("Part of the article here isn't shown in this reader."), (doc.blocks[0] as Block.Omission).lines())
+        assertEquals(listOf("An audio clip isn't shown in this reader."), (doc.blocks[2] as Block.Omission).lines())
         assertFalse("ASIDE_NOISE" in allText(doc))
     }
 
