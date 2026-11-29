@@ -1,8 +1,6 @@
 package dev.tyler.wiki.ui
 
-import android.view.KeyEvent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
@@ -46,13 +42,8 @@ import dev.tyler.wiki.ui.render.BlockRenderer
 import dev.tyler.wiki.ui.render.Images
 import dev.tyler.wiki.ui.render.RenderPlan
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -65,7 +56,6 @@ sealed interface LinkTarget {
 class ArticleViewModel(
     private val title: String,
     private val scale: ScalePreference,
-    private val wheel: WheelPreference,
 ) : LoadableViewModel<ArticleDocument>() {
 
     /** Read from disk once per process, then moved only by the reader — no echo, no jump. */
@@ -110,24 +100,6 @@ class ArticleViewModel(
     fun linkConsumed() {
         _linkTarget.value = null
     }
-
-    private val _pages = MutableSharedFlow<Int>(extraBufferCapacity = 16)
-
-    /** Page turns from the scroll wheel: +1 reads on, −1 goes back. */
-    val pages: SharedFlow<Int> = _pages.asSharedFlow()
-
-    /** The wheel turns pages while the setting is on; otherwise it goes to LightOS (brightness). */
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val direction = WheelPaging.direction(keyCode) ?: return false
-        if (!wheel.value.value) return false
-        // Turns while the article loads are used up, not saved to land as page jumps later.
-        if (mode.value is Mode.Loaded) _pages.tryEmit(direction)
-        return true
-    }
-
-    /** The release of a turn this screen used is used too, so LightOS never sees half a detent. */
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        WheelPaging.direction(keyCode) != null && wheel.value.value
 }
 
 /** Full-screen overlays stacked over the article; at most one at a time. */
@@ -152,11 +124,7 @@ class ArticleScreen(
 
     override fun createViewModel(): ArticleViewModel {
         Images.initDiskCache(lightContext.filesDir) // before any image load — idempotent
-        return ArticleViewModel(
-            title,
-            WikiGraph.scalePreference(lightContext.dataStore),
-            WikiGraph.wheelPreference(lightContext.dataStore),
-        )
+        return ArticleViewModel(title, WikiGraph.scalePreference(lightContext.dataStore))
     }
 
     override fun willHide() {
@@ -195,7 +163,6 @@ class ArticleScreen(
         val scope = rememberCoroutineScope()
         var overlay by remember { mutableStateOf<ArticleOverlay?>(null) }
         val linkTarget by viewModel.linkTarget.collectAsState()
-        val density = LocalDensity.current
 
         LaunchedEffect(linkTarget) {
             when (val target = linkTarget) {
@@ -208,23 +175,6 @@ class ArticleScreen(
                     navigateTo({ activity -> ArticleScreen(activity, target.title) })
                 }
                 null -> Unit
-            }
-        }
-
-        LaunchedEffect(Unit) {
-            viewModel.pages.collect { direction ->
-                if (overlay != null) return@collect // the wheel turns article pages, not overlay pages
-                if (listState.layoutInfo.totalItemsCount == 0) return@collect // nothing laid out yet
-                val linePx = with(density) {
-                    (ArticleTypography.spFor(ArticleTypography.BODY_EM, scale) * ArticleTypography.BODY_LINE_HEIGHT).sp.toPx()
-                }
-                try {
-                    listState.scrollBy(direction * WheelPaging.distance(listState.layoutInfo.viewportSize.height, linePx))
-                } catch (e: CancellationException) {
-                    // A finger dragging the article outranks a page turn and cancels it.
-                    // Drop that turn and keep listening — unless this effect itself is ending.
-                    currentCoroutineContext().ensureActive()
-                }
             }
         }
 
