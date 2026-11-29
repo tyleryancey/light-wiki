@@ -553,6 +553,8 @@ data class ArticleDocument(val blocks: List<Block>) {
             val hlist: Boolean,
             /** Inside a `<span>`: a `<br>` there stacks a template's sub/superscripts, it is not a line break. */
             val inSpan: Boolean = false,
+            /** Inside a {{math}}/{{mvar}} template (`span.texhtml`): set in the math face, as Wikipedia does. */
+            val math: Boolean = false,
         )
 
         /** Block-ish elements that start a new line in label/value text. */
@@ -584,8 +586,9 @@ data class ArticleDocument(val blocks: List<Block>) {
                 script: Script = f.script,
                 hlist: Boolean = f.hlist,
                 inSpan: Boolean = f.inSpan,
+                math: Boolean = f.math,
             ) {
-                for (i in children.indices.reversed()) stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan))
+                for (i in children.indices.reversed()) stack.addLast(Frame(children[i], bold, italic, script, hlist, inSpan, math))
             }
 
             for (i in nodes.indices.reversed()) {
@@ -594,7 +597,7 @@ data class ArticleDocument(val blocks: List<Block>) {
             while (stack.isNotEmpty()) {
                 val frame = stack.removeLast()
                 when (val n = frame.node) {
-                    is TextNode -> pieces.add(InlineSpan(n.text, frame.bold, frame.italic, frame.script))
+                    is TextNode -> pieces.add(InlineSpan(n.text, frame.bold, frame.italic, frame.script, math = frame.math))
                     is Element -> {
                         val hlist = frame.hlist || "hlist" in n.classes
                         when {
@@ -603,6 +606,10 @@ data class ArticleDocument(val blocks: List<Block>) {
                             skipClasses.isNotEmpty() && n.classes.any { it in skipClasses } -> {}
                             n.name == "b" || n.name == "strong" -> push(n.children, frame, bold = true, hlist = hlist)
                             n.name == "i" || n.name == "em" -> push(n.children, frame, italic = true, hlist = hlist)
+                            "texhtml" in n.classes -> push(
+                                n.children, frame, italic = frame.italic || "mvar" in n.classes, hlist = hlist,
+                                inSpan = true, math = true,
+                            )
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
                             n.name == "math" -> pieces.addAll(inlineMath(n, frame.bold))

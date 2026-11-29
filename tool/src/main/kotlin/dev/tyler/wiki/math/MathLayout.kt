@@ -381,7 +381,7 @@ object MathLayout {
             if (text.isEmpty()) return MathBox.EMPTY
             val variant = el.attrs["mathvariant"]?.trim() ?: ctx.variant
             val italic = el.name == "mi" && text.codePointCount(0, text.length) == 1 &&
-                el.attrs["data-mjx-variant"] == null
+                el.attrs["data-mjx-variant"] == null && !isStyledLetter(text.codePointAt(0))
             return styledText(text, variant, italic, ctx.size, ctx)
         }
 
@@ -1105,6 +1105,13 @@ object MathLayout {
     }
 
     private fun c(code: Int): String = Char(code).toString()
+
+    /**
+     * A letter whose style is its code point (math bold 𝐅, double-struck ℝ,
+     * ℓ, ℏ): drawn as is, never slanted again — the fallback font has no
+     * italic, so asking for one would only skew it.
+     */
+    internal fun isStyledLetter(cp: Int): Boolean = cp in 0x1D400..0x1D7FF || cp in 0x2100..0x214F
 
     // --- Unicode math alphabets ---------------------------------------------------------
 

@@ -315,6 +315,14 @@ class MathLayoutTest {
     }
 
     @Test
+    fun lettersAlreadyStyledByUnicodeAreNotSlantedAgain() {
+        val b = layout("<mi>𝐅</mi><mi>ℝ</mi><mi>x</mi>")
+        assertFalse(b.glyph("𝐅").italic, "a math-bold letter is upright bold by its code point")
+        assertFalse(b.glyph("ℝ").italic)
+        assertTrue(b.glyph("x").italic)
+    }
+
+    @Test
     fun doubleStruckUsesTheMathAlphabet() {
         assertEquals(1, layout("<mi mathvariant=\"double-struck\">R</mi>").glyphs("ℝ").size)
         assertEquals(1, layout("<mi mathvariant=\"double-struck\">A</mi>").glyphs("𝔸").size)

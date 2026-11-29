@@ -647,6 +647,18 @@ class ArticleDocumentTest {
     }
 
     @Test
+    fun `math written with the math and mvar templates is set in the math face too`() {
+        val doc = extract(
+            """<p>A <span class="texhtml">2 × 3</span> matrix times <span class="texhtml mvar" style="font-style:italic;">c</span>.</p>""",
+        )
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertTrue(spans.single { it.text == "2 × 3" }.math)
+        val c = spans.single { it.text == "c" }
+        assertTrue(c.math && c.italic, "mvar is an italic variable")
+        assertFalse(spans.first().math)
+    }
+
+    @Test
     fun `stacked inline math becomes one drawn formula in the sentence`() {
         val inline = matrix.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
         val frac = """<math class="mwe-math-element mwe-math-element-inline"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"""
