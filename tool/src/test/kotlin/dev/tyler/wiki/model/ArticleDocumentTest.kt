@@ -1,5 +1,6 @@
 package dev.tyler.wiki.model
 
+import dev.tyler.wiki.parser.HtmlNodes
 import dev.tyler.wiki.parser.HtmlTree
 import dev.tyler.wiki.pipeline.ArticlePipeline
 import kotlin.test.Test
@@ -556,6 +557,10 @@ class ArticleDocumentTest {
     private val matrix =
         """<math class="mwe-math-element mwe-math-element-block" display="block"><mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr></mtable><mo>)</mo></mrow></math>"""
 
+    /** Long division: MathML the reader does not draw. */
+    private val longDivision =
+        """<math class="mwe-math-element mwe-math-element-block" display="block"><mlongdiv><mn>3</mn><mn>435</mn><mn>145</mn></mlongdiv></math>"""
+
     private fun allText(doc: ArticleDocument): String = doc.blocks.joinToString("\n") { block ->
         when (block) {
             is Block.Paragraph -> block.spans.joinToString("") { it.text }
@@ -589,9 +594,25 @@ class ArticleDocumentTest {
 
     @Test
     fun `an equation that cannot be drawn leaves a note saying so`() {
-        val doc = extract("<p>Consider</p><dl><dd>$matrix</dd></dl><p>next.</p>")
+        val doc = extract("<p>Consider</p><dl><dd>$longDivision</dd></dl><p>next.</p>")
         assertEquals(Block.Notice(Notices.EQUATION), doc.blocks[1])
         assertEquals(3, doc.blocks.size)
+    }
+
+    @Test
+    fun `a matrix becomes a two-dimensional equation`() {
+        val doc = extract("<p>Consider</p><dl><dd>$matrix</dd></dl><p>next.</p>")
+        val eq = doc.blocks[1] as Block.Equation
+        assertTrue(eq.formula.display)
+        assertEquals("mtable", HtmlNodes.findFirst(eq.formula.element) { it.name == "mtable" }?.name)
+        assertEquals("( 1 0 )", eq.formula.text, "tables read cell by cell")
+    }
+
+    @Test
+    fun `display equations carry a formula and a one-line reading`() {
+        val eq = extract("<dl><dd>$emc2</dd></dl>").blocks.single() as Block.Equation
+        assertEquals("E = mc2", eq.formula.text)
+        assertTrue(eq.spans.all { it.math }, "the reading is set in the math face")
     }
 
     @Test
@@ -604,11 +625,33 @@ class ArticleDocumentTest {
 
     @Test
     fun `inline math that cannot be drawn becomes a muted bracketed note`() {
-        val inline = matrix.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
-        val doc = extract("<p>The matrix $inline is singular.</p>")
+        val inline = longDivision.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
+        val doc = extract("<p>The division $inline is exact.</p>")
         val spans = (doc.blocks.single() as Block.Paragraph).spans
-        assertEquals("The matrix [equation not shown] is singular.", spans.joinToString("") { it.text })
+        assertEquals("The division [equation not shown] is exact.", spans.joinToString("") { it.text })
         assertTrue(spans.single { it.text == Notices.INLINE_EQUATION }.muted)
+    }
+
+    @Test
+    fun `flat inline math is set in the math face and stays text`() {
+        val doc = extract(
+            """<p>Where <math class="mwe-math-element mwe-math-element-inline"><msup><mi>x</mi><mn>2</mn></msup></math> holds.</p>""",
+        )
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertTrue(spans.filter { it.text.trim() == "x" || it.text == "2" }.all { it.math && it.formula == null })
+        assertFalse(spans.single { it.text.startsWith("Where") }.math)
+    }
+
+    @Test
+    fun `stacked inline math becomes one drawn formula in the sentence`() {
+        val inline = matrix.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
+        val frac = """<math class="mwe-math-element mwe-math-element-inline"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"""
+        val doc = extract("<p>Take $frac of the matrix $inline here.</p>")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        val formulas = spans.mapNotNull { it.formula }
+        assertEquals(2, formulas.size)
+        assertTrue(formulas.none { it.display })
+        assertEquals("Take a/b of the matrix ( 1 0 ) here.", spans.joinToString("") { it.text })
     }
 
     @Test

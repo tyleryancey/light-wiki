@@ -27,6 +27,28 @@ object MathLinear {
         return out.finish().takeIf { list -> list.any { it.text.isNotBlank() } }
     }
 
+    /**
+     * A one-line reading of [math] for screen readers and plain text: the
+     * linear form, or for tables (which have none) their tokens in order.
+     */
+    fun reading(math: Element): String {
+        spans(math)?.joinToString("") { it.text }?.takeIf { it.isNotBlank() }?.let { return it }
+        val words = ArrayList<String>()
+        val stack = ArrayDeque<Element>()
+        stack.addLast(math)
+        while (stack.isNotEmpty()) {
+            val el = stack.removeLast()
+            if (el.name in SKIPPED) continue
+            if (el.name in TOKEN_ELEMENTS) {
+                val t = tokenText(el).replace('\u00A0', ' ').trim()
+                if (t.isNotEmpty() && invisible(t) == null) words.add(t)
+                continue
+            }
+            for (c in el.elementChildren().reversed()) stack.addLast(c)
+        }
+        return words.joinToString(" ").ifEmpty { "equation" }
+    }
+
     // --- Context and output ------------------------------------------------
 
     private data class Ctx(val script: Script = Script.NONE)

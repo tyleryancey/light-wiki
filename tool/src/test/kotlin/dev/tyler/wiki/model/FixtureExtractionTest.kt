@@ -110,13 +110,28 @@ class FixtureExtractionTest {
     }
 
     @Test
-    fun `fourier transform renders most display equations and notes the rest`() {
+    fun `fourier transform draws every display equation`() {
         val doc = extract("fourier-transform")
         val drawn = doc.blocks.count { it is Block.Equation }
         val noted = doc.blocks.count { it == Block.Notice(Notices.EQUATION) }
         assertTrue(drawn > 50, "display equations must become Equation blocks, got $drawn")
-        assertTrue(noted < drawn / 4, "only the rare matrix-style equation may fall back to a note ($noted of ${drawn + noted})")
+        assertEquals(0, noted, "matrices, cases and aligned systems are drawn too")
         assertFalse("displaystyle" in bodyText(doc), "no TeX source anywhere on the page")
+    }
+
+    @Test
+    fun `math fixtures leave no equation unshown`() {
+        for (slug in listOf(
+            "matrix-mathematics", "absolute-value", "system-of-linear-equations", "stokes-theorem", "actuarial-notation",
+            "quadratic-formula",
+        )) {
+            val doc = extract(slug)
+            assertEquals(0, doc.blocks.count { it == Block.Notice(Notices.EQUATION) }, slug)
+            val inlineNotes = doc.blocks.filterIsInstance<Block.Paragraph>()
+                .sumOf { p -> p.spans.count { it.text == Notices.INLINE_EQUATION } }
+            assertEquals(0, inlineNotes, slug)
+            assertTrue(doc.blocks.filterIsInstance<Block.Paragraph>().any { p -> p.spans.any { it.math } }, slug)
+        }
     }
 
     @Test

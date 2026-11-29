@@ -1,5 +1,6 @@
 package dev.tyler.wiki.model
 
+import dev.tyler.wiki.math.MathLayout
 import dev.tyler.wiki.parser.HtmlNode
 import dev.tyler.wiki.parser.HtmlNode.Element
 import dev.tyler.wiki.parser.HtmlNode.TextNode
@@ -151,8 +152,26 @@ data class ArticleDocument(val blocks: List<Block>) {
             return el.takeIf { it.name == "math" && MathLinear.isDisplay(it) }
         }
 
-        private fun equationBlock(math: Element): Block =
-            MathLinear.spans(math)?.let { Block.Equation(it) } ?: Block.Notice(Notices.EQUATION)
+        /** Display math the layout can draw becomes an equation; anything else leaves a note in its place. */
+        private fun equationBlock(math: Element): Block {
+            if (!MathLayout.supports(math)) return Block.Notice(Notices.EQUATION)
+            val spans = MathLinear.spans(math)?.map { it.copy(math = true) }.orEmpty()
+            return Block.Equation(spans, Formula(math, display = true, text = MathLinear.reading(math)))
+        }
+
+        /**
+         * Inline math: flat formulas stay text (so they wrap with the sentence)
+         * in the math face; stacked ones become one drawn formula; anything the
+         * layout cannot draw becomes a muted bracketed note.
+         */
+        private fun inlineMath(math: Element, bold: Boolean): List<InlineSpan> {
+            if (!MathLayout.supports(math)) return listOf(InlineSpan(Notices.INLINE_EQUATION, italic = true, muted = true))
+            if (!MathLayout.needs2D(math)) {
+                MathLinear.spans(math, bold)?.let { spans -> return spans.map { it.copy(math = true) } }
+            }
+            val reading = MathLinear.reading(math)
+            return listOf(InlineSpan(reading, formula = Formula(math, display = false, text = reading)))
+        }
 
         /** Every `<math>` under [root] (document order, iterative) as an equation block. */
         private fun extractMathWithin(root: Element, out: MutableList<Block>) {
@@ -486,14 +505,7 @@ data class ArticleDocument(val blocks: List<Block>) {
                             n.name == "i" || n.name == "em" -> push(n.children, frame, italic = true, hlist = hlist)
                             n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
                             n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
-                            n.name == "math" -> {
-                                val math = MathLinear.spans(n, frame.bold)
-                                if (math != null) {
-                                    pieces.addAll(math)
-                                } else {
-                                    pieces.add(InlineSpan(Notices.INLINE_EQUATION, italic = true, muted = true))
-                                }
-                            }
+                            n.name == "math" -> pieces.addAll(inlineMath(n, frame.bold))
                             n.name == "img" || n.name == "audio" || n.name == "video" -> {}
                             n.name == "br" -> pieces.add(InlineSpan(if (breaks) "$LINE" else " ", frame.bold, frame.italic))
                             (n.name == "ul" || n.name == "ol") && (excludeNestedLists || "gallery" in n.classes) -> {}
@@ -532,7 +544,9 @@ data class ArticleDocument(val blocks: List<Block>) {
             var style = pieces[0].copy(text = "")
             for (i in 1 until pieces.size) {
                 val p = pieces[i]
-                if (p.bold == style.bold && p.italic == style.italic && p.script == style.script && p.muted == style.muted) {
+                val sameStyle = p.bold == style.bold && p.italic == style.italic && p.script == style.script &&
+                    p.muted == style.muted && p.math == style.math && p.formula == null && style.formula == null
+                if (sameStyle) {
                     run.append(p.text)
                 } else {
                     merged.add(style.copy(text = run.toString()))

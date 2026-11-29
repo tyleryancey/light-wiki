@@ -1,5 +1,7 @@
 package dev.tyler.wiki.model
 
+import dev.tyler.wiki.parser.HtmlNode.Element
+
 /** Baseline position of an inline run: ordinary, superscript, or subscript. */
 enum class Script { NONE, SUPER, SUB }
 
@@ -11,7 +13,19 @@ data class InlineSpan(
     val script: Script = Script.NONE,
     /** Secondary color — used for the "[equation not shown]" note and similar asides. */
     val muted: Boolean = false,
+    /** Set in the math (serif) face: part of a flat formula drawn as text. */
+    val math: Boolean = false,
+    /** A formula drawn in two dimensions in place of [text]; [text] is then its one-line reading. */
+    val formula: Formula? = null,
 )
+
+/**
+ * A formula the reader lays out in two dimensions ([dev.tyler.wiki.math.MathLayout]).
+ * [element] is its MathML, [text] a one-line reading for screen readers and
+ * plain-text contexts. Equality is identity: MathML trees are large and two
+ * formulas are the same only when they are the same object.
+ */
+class Formula(val element: Element, val display: Boolean, val text: String)
 
 /** List item: its own text spans plus its nested items (any depth, bounded by the extractor). */
 data class ListItem(
@@ -82,8 +96,8 @@ sealed interface Block {
     /** A data table; rows are in source order and cells keep their spans. */
     data class Table(val caption: String?, val rows: List<List<TableCell>>) : Block
 
-    /** A display equation, linearized. */
-    data class Equation(val spans: List<InlineSpan>) : Block
+    /** A display equation: drawn from [formula]; [spans] hold its one-line reading. */
+    data class Equation(val spans: List<InlineSpan>, val formula: Formula) : Block
 
     /** A one-line note standing in for something the tool cannot show. */
     data class Notice(val text: String) : Block
