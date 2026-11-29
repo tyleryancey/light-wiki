@@ -1,13 +1,15 @@
-# 03 — Light Wiki v1: frozen scope and spec
+# 03 — Cyclopedia v1: frozen scope and spec
 
 Basis: Tyler's Phase-2 decisions (2026-07-28): **continue** via fresh scaffold + port; **hand-rolled parser, jsoup issue drafted in parallel**; **v1 = text + images + simple tables**. Facts inherit citations from 01/02; new SDK claims cite source directly (clone `light-sdk` @ `d2323e3`).
 
 **What v1 is, in one sentence:** a search-first, native-Compose Wikipedia reader with every link in article text stripped — type a search, pick a result, read one finite article, put the phone away. *(Since 2026-11-29, hatnotes link to the articles they name.)*
 
-Proposed identity (Tyler confirms before scaffold — the id is permanent): repo **`light-wiki`**, id **`dev.tyler.wiki`**, label **`Wiki`** (single-word labels match all five shipped siblings).
+Identity: repo **`light-cyclopedia`**, id **`dev.tyler.cyclopedia`**, label **`Cyclopedia`** (single-word labels match all five shipped siblings). The id is permanent once published.
 
 > **Amendment 2026-11-28 — v1 refresh (Tyler).** Wikipedia moved under the frozen v1: article thumbnails now come from `thumb.wikimedia.org` (so every picture was refused) and math is native MathML with no image fallback (so equations leaked or vanished). The refresh fixes both and folds round 1 into v1: the scope table and the defense below are updated in place, and `rendering-exclusions.md` v5 records each change. In: four Wikimedia hosts (`en.wikipedia.org`, `upload.wikimedia.org`, `thumb.wikimedia.org`, `maps.wikimedia.org`); linearized equations, with a note in place of any equation that cannot be drawn; super/subscripts; infobox line breaks, pictures, maps and section headers; aligned tables with spans and gray shading; galleries as a vertical stack; "Not to be confused" notes; h5/h6; lists nested to any depth; a table of contents; tap-to-zoom with swipe between the article's pictures; a 16 MB image cache; tap-to-play Commons audio; video as a still. Still out: links, history, bookmarks, anything that plays on its own, a 2D equation renderer (next round).
 
+> **Amendment 2026-11-29 — the name (Tyler).** The tool is **Cyclopedia**: label, id (`dev.tyler.cyclopedia`), packages, user agent, repositories (`light-cyclopedia`, `light-cyclopedia-dev`) and every document. Nothing had been submitted, so the id could still change; an install of the old id is a separate app on the phone.
+>
 > **Amendment 2026-11-29 — links and navigation (Tyler).** Links in every hatnote ("For other uses, see …", "Main article: …", "See also: …") open that article (or its disambiguation chooser) on top of the current one; back returns to the same place. Every other link is still plain text. Tapping the title or "(Top)" in the contents returns to the top. Headings, pictures (alt text) and links carry accessibility semantics. History and saved articles stay out; the chain of hatnote hops is not capped. No new stored value, host or permission. (Scroll-wheel paging was built and then removed the same day.)
 >
 > **Amendment 2026-11-29 — round 2 (Tyler).** Equations are drawn in two dimensions (fractions, roots, scripts, limits, stretched delimiters, accents, braces, matrices, cases, aligned systems) in the serif face; wide display math shrinks to 70% and then scrolls. Nothing left out disappears unannounced: dropped sections, navigation boxes, sidebars, boxes of links, charts, unknown blocks and media the reader cannot play each leave a note where they were, grouped when adjacent. Every hatnote is shown (unlinked), message boxes show as banners, inline maintenance tags ("[citation needed]") show as muted superscripts, numbered equations keep their numbers, and `<pre>`, `<hr>` and paragraph line breaks are kept. No new host, permission or stored value. `rendering-exclusions.md` v6 records each change and, in §11, what still does not draw exactly.
@@ -53,7 +55,7 @@ In-article links (except hatnotes, amended 2026-11-29) · history · bookmarks �
 
 Three screens, per-screen `LightViewModel<R>`, exactly one `@InitialScreen`, one `@EntryPoint object : LightEntryPoint` with empty hooks (no push, no jobs). (`sdk/client/src/main/kotlin/com/thelightphone/sdk/{LightScreen.kt:11,51, LightViewModel.kt:6, InitialScreen.kt:8, EntryPoint.kt:10–12}`.)
 
-1. **SearchScreen** (`@InitialScreen`) — `LightTopBar` "Wiki"; `LightTextField` displays the current query (it is read-only by design — sdk-facts §11) and opens **`LightTextInputEditor`** (full-screen, `rememberTextFieldState` + `keyboardOptionsFlow`; the `examples/weather` typed-search pattern; `sdk/ui/.../LightTextInputEditor.kt:46,95`). Submit → results list (≤20 rows: title + snippet, `lightClickable`). States: idle (hint copy), loading, results, empty ("No articles found."), error+Retry.
+1. **SearchScreen** (`@InitialScreen`) — `LightTopBar` "Cyclopedia"; `LightTextField` displays the current query (it is read-only by design — sdk-facts §11) and opens **`LightTextInputEditor`** (full-screen, `rememberTextFieldState` + `keyboardOptionsFlow`; the `examples/weather` typed-search pattern; `sdk/ui/.../LightTextInputEditor.kt:46,95`). Submit → results list (≤20 rows: title + snippet, `lightClickable`). States: idle (hint copy), loading, results, empty ("No articles found."), error+Retry.
 2. **DisambiguationScreen** — chooser list of entries (title + description); tap → ArticleScreen for that title. Bounded; no other affordances.
 3. **ArticleScreen** — `LightTopBar` with ellipsized title; body = `LazyColumn` of rendered blocks; bottom bar: small-A / large-A `LightBarButton`s. Back pops the article stack (chooser round-trips preserved), then returns to Search.
 
@@ -62,11 +64,11 @@ Flow: Search → submit → if `isDisambiguation(title)` → chooser → article
 ## 3. Data model and pipeline
 
 ```
-tool/src/main/kotlin/dev/tyler/wiki/
+tool/src/main/kotlin/dev/tyler/cyclopedia/
   ToolEntryPoint.kt                 @EntryPoint, empty hooks
   data/      WikiApi.kt             Ktor client (OkHttp engine — examples/weather/WeatherApi.kt:3–7 pattern),
                                     3 endpoints (search / pageprops / parse), kotlinx-serialization DTOs,
-                                    UA "LightWiki/<version> (+https://github.com/tyleryancey/light-wiki)"
+                                    UA "Cyclopedia/<version> (+https://github.com/tyleryancey/light-cyclopedia)"
              WikiRepository.kt      bounded LRUs (search 32 / disambig 64 / article-model 16), suspend facade
   parser/    HtmlLexer.kt           tokenizer: tags, attrs, text, named+numeric entities, void elements,
                                     raw-skip for script/style   ← pure JVM
@@ -109,8 +111,8 @@ Intended committed file, byte-for-byte:
 
 ```toml
 [tool]
-id            = "dev.tyler.wiki"
-label         = "Wiki"
+id            = "dev.tyler.cyclopedia"
+label         = "Cyclopedia"
 versionCode   = 1
 versionName   = "0.1.0"
 permissions   = ["android.permission.INTERNET"]
@@ -125,7 +127,7 @@ serverPackage = "com.lightos"
 
 Working draft, mapped point-by-point to the category rules in `references/vetting.md`. **The README rendition is Tyler's to write in his own voice (04 schedules it); this section is the argument's content, kept current from here on.**
 
-> Wiki is a single-purpose Wikipedia reader: type a search, read one article, done. It is a *reference lookup* tool in the Dictionary tool's grammar — and "Wikipedia inside the Dictionary tool" is a standing community request (register Part 6).
+> Cyclopedia is a single-purpose Wikipedia reader: type a search, read one article, done. It is a *reference lookup* tool in the Dictionary tool's grammar — and "Wikipedia inside the Dictionary tool" is a standing community request (register Part 6).
 >
 > - **Not browser-adjacent:** 100% native Compose — no WebView, no embedded browser, no remote HTML execution, no JavaScript anywhere. Article HTML is parsed into a typed document model on-device and drawn with the SDK's own text components. There is no URL bar and no address of any kind. **Every link in article text is stripped to plain text before rendering**, so the app cannot go where a paragraph points. The one exception is Wikipedia's own pointer notes (hatnotes: "For other uses, see …", "Main article: …"): their links to existing articles open that article on top of the current one, and back returns. Links to other sites, other wikis and non-article pages are stripped even there. *(Reworded 2026-11-29.)* *(Answers: "Any WebView… is the sharpest line the LP3 draws.")*
 > - **Not a feed / not infinite:** the unit of consumption is one article — a finite document; **the screen ends where the article ends.** The table of contents lists that article's own headings, and the zoom view swipes only through that article's own pictures; both end where the article does. Nothing follows it: no related articles, no recommendations, no trending, no random-article, no "what's new." There is no browse surface at all — the only entry point is a deliberately typed search capped at 20 results — and no history, bookmarks, notifications, or background refresh exists to pull anyone back. Moving to another article takes either a fresh typed search or a tap on one of the article's own pointer notes. The disambiguation chooser is a bounded list that resolves a single ambiguous title, then disappears. *(Reworded 2026-11-29; the chain of hatnote hops is not capped.)* *(Answers: "endless scroll, a timeline… checked compulsively.")*

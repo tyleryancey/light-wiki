@@ -1,9 +1,9 @@
-# Tool Library Submission — Wiki
+# Tool Library Submission — Cyclopedia
 
-- **Name:** Wiki
-- **Tool ID:** dev.tyler.wiki
+- **Name:** Cyclopedia
+- **Tool ID:** dev.tyler.cyclopedia
 - **Description:** TODO: one paragraph, in Tyler's own words.
-- **Repository:** https://github.com/tyleryancey/light-wiki
+- **Repository:** https://github.com/tyleryancey/light-cyclopedia
 - **Commit:** the SHA of the release tag — `git rev-list -n 1 v0.1.0`
 - **Version:** 0.1.0 (versionCode 1)
 - **Permissions:** "android.permission.INTERNET"

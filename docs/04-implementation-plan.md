@@ -1,8 +1,8 @@
-# 04 — Light Wiki: implementation and execution plan
+# 04 — Cyclopedia: implementation and execution plan
 
 **Handoff doc for a fresh Claude Code session.** Written in the house CLAUDE.md format; self-contained — assumes nothing from the session that produced it except this file, `03-v1-spec.md` beside it, and the machine's standing layout (below). This becomes the seed of the new repo's `CLAUDE.md` at M0 and is superseded by it from then on.
 
-Light Wiki v1: a search-only, link-stripped, native-Compose Wikipedia reader for the Light Phone 3, targeting the **Aug–Sep 2026 Tool Library vetting window**. Spec (frozen scope, screens, pipeline, defense): `03-v1-spec.md` in this folder — read it first.
+Cyclopedia v1: a search-only, link-stripped, native-Compose Wikipedia reader for the Light Phone 3, targeting the **Aug–Sep 2026 Tool Library vetting window**. Spec (frozen scope, screens, pipeline, defense): `03-v1-spec.md` in this folder — read it first.
 
 **Division of labor:** this doc + 03 are the plan of record; Claude Code owns compile–run–debug. **SDK source outranks every document, including this one** — when they disagree, source wins and the doc gets corrected in the same change.
 
@@ -30,14 +30,14 @@ Each verified 2026-07-28 against clone `light-sdk` @ `d2323e3` (upstream `89f267
 10. **Networking:** Ktor `3.4.2` (`gradle/libs.versions.toml:6`); `examples/weather/WeatherApi.kt:3–7` uses `ktor-client` with the **OkHttp engine** + content-negotiation — copy that stack.
 11. **Tests:** `kotlin.test` only; **message is the LAST argument** (`assertEquals(expected, actual, message)`) — reverse of the May repo's JUnit4. Every ported assertion gets its arguments re-ordered.
 12. **Toolchain:** JDK 17, minSdk 33, compile/target 36, Gradle 9 / AGP 8.12.3 / Kotlin 2.3.20; `:tool:clean` must be a **separate invocation** from build tasks; GitHub Packages creds are `gpr.user`/`gpr.key` in `local.properties` or `GH_PACKAGES_USER`/`GH_PACKAGES_TOKEN` env (README's names are wrong).
-13. **Physical-LP3 reality (ringtone-studio precedent, verified on TLP301 2026-07-25 — `light-ringtone-studio/CLAUDE.md` M3):** unvetted sideloads run fine for UI + input (the real LP3 keyboard worked); only **token-gated server RPCs** fail pre-vetting (`NoPermission`). Light Wiki calls no `LightServiceMethod` RPC at all — nothing in this tool is gated on approval. AVD trap: fresh emulator defaults Settings → Allowed Tools to "Community Tools"; set **"All Tools"** once per AVD.
+13. **Physical-LP3 reality (ringtone-studio precedent, verified on TLP301 2026-07-25 — `light-ringtone-studio/CLAUDE.md` M3):** unvetted sideloads run fine for UI + input (the real LP3 keyboard worked); only **token-gated server RPCs** fail pre-vetting (`NoPermission`). Cyclopedia calls no `LightServiceMethod` RPC at all — nothing in this tool is gated on approval. AVD trap: fresh emulator defaults Settings → Allowed Tools to "Community Tools"; set **"All Tools"** once per AVD.
 
 ## `lighttool.toml` (committed form — byte-matched to 03 §5)
 
 ```toml
 [tool]
-id            = "dev.tyler.wiki"
-label         = "Wiki"
+id            = "dev.tyler.cyclopedia"
+label         = "Cyclopedia"
 versionCode   = 1
 versionName   = "0.1.0"
 permissions   = ["android.permission.INTERNET"]
@@ -60,9 +60,9 @@ Target layout, module ownership, document model, pipeline order, network contrac
 Reviews: every milestone ends with a fresh-context code review (scope named per milestone below); one full pre-submission pass in M8.
 
 ### M0 — Scaffold, identity, CI green *(verification tier: CI)*
-- [ ] Confirm with Tyler: `id`/`label` (permanent), then run the **`new-light-tool`** skill end-to-end (greenfield branch in the light-sdk clone → toml identity commit → `create-tool-repo.sh` → local clone `~/Projects/lightphone/light-wiki` → templates on a `docs/plan-of-record` branch).
+- [ ] Confirm with Tyler: `id`/`label` (permanent), then run the **`new-light-tool`** skill end-to-end (greenfield branch in the light-sdk clone → toml identity commit → `create-tool-repo.sh` → local clone `~/Projects/lightphone/light-cyclopedia` → templates on a `docs/plan-of-record` branch).
 - [ ] Seed repo `CLAUDE.md` from `light-workspace/ci/templates/CLAUDE.md` + this plan + 03 (carry: verified facts, toml block, architecture, milestones, defense seed, sharp edges). Seed `00-ASSESSMENT.md` (feasibility: the §Verified facts above + the two risk spikes named in M2/M6).
-- [ ] **Stop for Tyler:** the two Actions secrets (`LIGHT_PACKAGES_TOKEN`, `LIGHT_CI_PAT`) — print the `gh secret set` commands for him to run; **never accept or echo a token value** (house incident rule). Resume on `gh secret list -R tyleryancey/light-wiki` showing both.
+- [ ] **Stop for Tyler:** the two Actions secrets (`LIGHT_PACKAGES_TOKEN`, `LIGHT_CI_PAT`) — print the `gh secret set` commands for him to run; **never accept or echo a token value** (house incident rule). Resume on `gh secret list -R tyleryancey/light-cyclopedia` showing both.
 - [ ] First PR green (`check / check` + `submission-check / submission-check`).
 - **DoD:** public repo, protected `main`, green first PR, plan-of-record docs merged. **Review:** scaffold conformance (toml vs this block byte-for-byte; workflows present; no stray SDK edits).
 
@@ -87,7 +87,7 @@ Reviews: every milestone ends with a fresh-context code review (scope named per 
 - **DoD:** ≥61 tests green (`:tool:testDebugUnitTest`), all pure-JVM; exclusions v4 committed; **pure-JVM gate closed — UI may now begin.** **Review:** exclusion-contract fidelity vs v4 doc (grep-audit both directions, the doc's own checklist method).
 
 ### M4 — Data layer + Search & chooser screens *(tier: AVD — first flip; set AVD Allowed Tools → All Tools)*
-- [ ] `WikiApi` (Ktor/OkHttp engine, 3 endpoints, UA `"LightWiki/0.1 (+https://github.com/tyleryancey/light-wiki)"`), `WikiRepository` (LRUs 32/64/16, caches the parsed `ArticleDocument`, not raw HTML); JVM tests over fixture JSON; two-host allowlist assertion enforced in every build type, not just debug (03 §4).
+- [ ] `WikiApi` (Ktor/OkHttp engine, 3 endpoints, UA `"Cyclopedia/0.1 (+https://github.com/tyleryancey/light-cyclopedia)"`), `WikiRepository` (LRUs 32/64/16, caches the parsed `ArticleDocument`, not raw HTML); JVM tests over fixture JSON; two-host allowlist assertion enforced in every build type, not just debug (03 §4).
 - [ ] `ToolEntryPoint`, `SearchScreen` (`@InitialScreen`) with `LightTextField` → `LightTextInputEditor` (weather pattern), results list; `DisambiguationScreen` chooser; article stub screen (title only) to receive navigation; per-screen `LightViewModel`s; article back-stack semantics (chooser→entry→back→chooser).
 - [ ] AVD walkthrough: search idle/typing/results/empty/error+Retry (airplane mode), disambig round-trip. `serverPackage` flip → work → **restore before commit**.
 - **DoD:** live search-to-chooser flow on AVD; repository tests green; screens contain zero color literals, `sdk:ui` components + grid units only. **Review:** SDK-idiom audit (`grep -rn "Color(" tool/src/main` → 0; `\.dp\b` count ≈ 0 outside grid-unit helpers), blocked-import cleanliness, VM lifecycle (`onScreenShow` re-fire trap — ringtone M3 finding #1).
@@ -149,7 +149,7 @@ Write subagent outputs as task reports (the `.superpowers/task-reports/` habit) 
 - `:tool:clean` separately; never `clean assembleDebug` combined (generated manifest race).
 - `serverPackage` flip is local-only; restore before every commit; CI enforces but don't lean on CI to catch it.
 - AVD: Settings → Allowed Tools → "All Tools" once per fresh emulator, or RPC-less symptoms mislead you (this tool makes no RPCs, but the keyboard/editor flows still behave better verified there first).
-- Every `gh` call names `-R tyleryancey/light-wiki` explicitly (the `upstream` remote can silently retarget `gh` at read-only `lightphone/light-sdk`).
+- Every `gh` call names `-R tyleryancey/light-cyclopedia` explicitly (the `upstream` remote can silently retarget `gh` at read-only `lightphone/light-sdk`).
 - Merge PRs with `--merge`, never squash/rebase — squash breaks future upstream syncs.
 - No hand-written `AndroidManifest.xml`; no `applicationId`/`versionCode`/`versionName`/`namespace` in build scripts — all from `lighttool.toml`.
 - `LightTextField` cannot take typing; `LightTextInputEditor` is a full-screen destination, not an inline widget — lay out Search around that.
@@ -183,10 +183,10 @@ Write subagent outputs as task reports (the `.superpowers/task-reports/` habit) 
 
 ## Decisions that are Tyler's
 
-1. **Tool id + label** (`dev.tyler.wiki` / `Wiki` proposed) — permanent once published; confirm before M0.
+1. **Tool id + label** (`dev.tyler.cyclopedia` / `Cyclopedia` proposed) — permanent once published; confirm before M0.
 2. **Submission `versionName`**: stay `0.1.0` or cut `1.0.0` at M8 (house guidance: `1.0.0` only if genuinely shipping-ready).
 3. **README + defense prose** — scheduled M8, his voice, from 03 §6 source material.
 4. **Filing the two drafted issues** (re-vetting question; jsoup allow-list) — whether, when, and in what words.
 5. **Text-only retreat trigger** — if the M6 spike fails, confirm the retreat (pre-shaped in 03) rather than have the session improvise scope.
-6. **Slate sequencing** — where Wiki lands relative to Sun & Sky / Ringtone Studio / Tides in the window (tides 00-ASSESSMENT recommends the trio; his call under real dates).
+6. **Slate sequencing** — where Cyclopedia lands relative to Sun & Sky / Ringtone Studio / Tides in the window (tides 00-ASSESSMENT recommends the trio; his call under real dates).
 7. **Pre-approval visibility** — post to Discussions→Tools / awesome-light before vetting, or stay quiet until approved.

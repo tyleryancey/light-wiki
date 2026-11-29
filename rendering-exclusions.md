@@ -1,4 +1,4 @@
-# Light Wiki — rendering exclusions inventory (v6)
+# Cyclopedia — rendering exclusions inventory (v6)
 
 What the article/disambiguation pipeline drops, strips, transforms, or leaves
 out. A living doc — keep it in sync when `ArticlePipeline`, `DisambigParser`,
@@ -32,7 +32,7 @@ layout (§11).
 - **§9 is excluded by consequence** of the typed document model.
 - **§10 records the v1 resolutions** of v3's open decisions.
 
-Source files (all under `tool/src/main/kotlin/dev/tyler/wiki/`):
+Source files (all under `tool/src/main/kotlin/dev/tyler/cyclopedia/`):
 `pipeline/ArticlePipeline.kt` · `pipeline/DisambigParser.kt` · `pipeline/WikiLinks.kt` ·
 `model/ArticleDocument.kt` · `model/Blocks.kt` (`Omissions`) · `model/MathLinear.kt` ·
 `model/TableGrid.kt` · `math/MathLayout.kt` · `math/Shapes.kt`.
@@ -402,19 +402,19 @@ Cross-check this doc against code from the repo root:
 
 ```sh
 grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|Inline-Template|utm_|reference" \
-  tool/src/main/kotlin/dev/tyler/wiki/pipeline/ArticlePipeline.kt
+  tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/ArticlePipeline.kt
 grep -nE "NON_ENTRY_CLASSES|isArticleLink" \
-  tool/src/main/kotlin/dev/tyler/wiki/pipeline/DisambigParser.kt
+  tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/DisambigParser.kt
 grep -nE "NON_ARTICLE_NAMESPACES|_talk|fun target" \
-  tool/src/main/kotlin/dev/tyler/wiki/pipeline/WikiLinks.kt
+  tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/WikiLinks.kt
 grep -nE "keepLinks|isHatnote|LINK" \
-  tool/src/main/kotlin/dev/tyler/wiki/pipeline/ArticlePipeline.kt
-grep -nE "KNOWN|NOTATIONS" tool/src/main/kotlin/dev/tyler/wiki/math/MathLayout.kt
+  tool/src/main/kotlin/dev/tyler/cyclopedia/pipeline/ArticlePipeline.kt
+grep -nE "KNOWN|NOTATIONS" tool/src/main/kotlin/dev/tyler/cyclopedia/math/MathLayout.kt
 grep -nE "TRANSPARENT_CONTAINERS|INLINE_ELEMENTS|MAX_DEPTH|MIN_MEDIA_PX|Notices|OmissionKind|BANNER_SKIP" \
-  tool/src/main/kotlin/dev/tyler/wiki/model/ArticleDocument.kt
-grep -n "ALLOWED" tool/src/main/kotlin/dev/tyler/wiki/data/WikiApi.kt
+  tool/src/main/kotlin/dev/tyler/cyclopedia/model/ArticleDocument.kt
+grep -n "ALLOWED" tool/src/main/kotlin/dev/tyler/cyclopedia/data/WikiApi.kt
 grep -n "RAW_SKIP_TAGS" \
-  tool/src/main/kotlin/dev/tyler/wiki/parser/HtmlLexer.kt
+  tool/src/main/kotlin/dev/tyler/cyclopedia/parser/HtmlLexer.kt
 ```
 
 Every selector / id / namespace / class in §1–§8 of this doc must appear in
