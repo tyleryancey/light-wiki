@@ -75,7 +75,8 @@ import dev.tyler.cyclopedia.model.Formula
 import dev.tyler.cyclopedia.model.InfoboxEntry
 import dev.tyler.cyclopedia.model.InlineSpan
 import dev.tyler.cyclopedia.model.ListItem
-import dev.tyler.cyclopedia.model.Notices
+import dev.tyler.cyclopedia.lang.Strings
+import dev.tyler.cyclopedia.ui.LocalStrings
 import dev.tyler.cyclopedia.model.Script
 import dev.tyler.cyclopedia.model.TableCell
 import dev.tyler.cyclopedia.model.TableGrid
@@ -269,7 +270,7 @@ private fun DisplayFormula(formula: Formula, style: TextStyle, modifier: Modifie
     val box = remember(formula, sizePx) { MathLayout.layout(formula.element, sizePx, PaintMetrics, display = true) }
     if (box == null) {
         Text(
-            text = Notices.INLINE_EQUATION,
+            text = LocalStrings.current.inlineEquationNotShown,
             style = style.copy(color = LightThemeTokens.colors.contentSecondary, fontStyle = FontStyle.Italic),
             modifier = modifier,
         )
@@ -299,6 +300,7 @@ private fun InlineRichText(
 
 @Composable
 private fun inlineFormulas(spans: List<InlineSpan>, style: TextStyle, maxWidth: Float): Map<String, InlineTextContent> {
+    val notShown = LocalStrings.current.inlineEquationNotShown
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val noteColor = LightThemeTokens.colors.contentSecondary
@@ -323,10 +325,10 @@ private fun inlineFormulas(spans: List<InlineSpan>, style: TextStyle, maxWidth: 
                 fontStyle = FontStyle.Italic,
                 lineHeight = TextUnit.Unspecified,
             )
-            val w = measurer.measure(Notices.INLINE_EQUATION, noteStyle).size.width.toFloat()
+            val w = measurer.measure(notShown, noteStyle).size.width.toFloat()
             out[formulaSlot(i)] = InlineTextContent(
                 Placeholder(with(density) { w.toSp() }, style.fontSize, PlaceholderVerticalAlign.TextCenter),
-            ) { Text(text = Notices.INLINE_EQUATION, style = noteStyle, maxLines = 1) }
+            ) { Text(text = notShown, style = noteStyle, maxLines = 1) }
             return@forEachIndexed
         }
         val scale = if (box.width > maxWidth && maxWidth > 0f) maxWidth / box.width else 1f
@@ -435,7 +437,7 @@ private fun EquationView(block: Block.Equation, scalePercent: Int) {
         MathLayout.layout(block.formula.element, sizePx, PaintMetrics, display = true)
     }
     if (box == null) {
-        NoticeView(listOfNotNull(Notices.EQUATION, block.label).joinToString(" "), scalePercent)
+        NoticeView(listOfNotNull(LocalStrings.current.equationNotShown, block.label).joinToString(" "), scalePercent)
         return
     }
     val body = bodySize(scalePercent)
@@ -544,7 +546,7 @@ private fun OmissionView(block: Block.Omission, scalePercent: Int) {
             .padding(bottom = (body * ArticleTypography.PARAGRAPH_SPACING_EM).textDp()),
     ) {
         Hairline()
-        block.lines.forEach { line ->
+        block.lines(LocalStrings.current).forEach { line ->
             Text(
                 text = line,
                 style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
@@ -706,7 +708,7 @@ private fun FigureContent(
                 ) {
                     Image(
                         bitmap = load.bitmap,
-                        contentDescription = figure.caption ?: figure.alt ?: tapDescription(figure.kind),
+                        contentDescription = figure.caption ?: figure.alt ?: tapDescription(figure.kind, LocalStrings.current),
                         contentScale = ContentScale.FillWidth,
                         colorFilter = GRAYSCALE,
                         modifier = Modifier.fillMaxWidth(),
@@ -733,12 +735,12 @@ private fun FigureContent(
                 }
                 when (figure.kind) {
                     FigureKind.MAP -> Text(
-                        text = Notices.MAP_CREDIT,
+                        text = LocalStrings.current.mapCredit,
                         style = mutedStyle(ArticleTypography.CAPTION_EM * 0.85f, scalePercent),
                         modifier = Modifier.padding(top = 0.15f.gridUnitsAsDp()),
                     )
                     FigureKind.VIDEO_STILL -> Text(
-                        text = Notices.VIDEO,
+                        text = LocalStrings.current.videoNotShown,
                         style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
                         modifier = Modifier.padding(top = 0.15f.gridUnitsAsDp()),
                     )
@@ -750,10 +752,10 @@ private fun FigureContent(
     }
 }
 
-private fun tapDescription(kind: FigureKind): String = when (kind) {
-    FigureKind.MAP -> "Map"
-    FigureKind.VIDEO_STILL -> "Video still"
-    FigureKind.IMAGE -> "Image"
+private fun tapDescription(kind: FigureKind, strings: Strings): String = when (kind) {
+    FigureKind.MAP -> strings.map
+    FigureKind.VIDEO_STILL -> strings.videoStill
+    FigureKind.IMAGE -> strings.image
 }
 
 /** A Commons recording: tap to play, tap again to pause. Nothing plays on its own. */
@@ -778,7 +780,7 @@ private fun AudioView(
         LightIcon(
             icon = if (playing) LightIcons.PAUSE else LightIcons.PLAY,
             size = 1.6f,
-            contentDescription = if (playing) "Pause ${block.title}" else "Play ${block.title}",
+            contentDescription = LocalStrings.current.let { if (playing) it.fill(it.pause, block.title) else it.fill(it.play, block.title) },
         )
         Column(modifier = Modifier.padding(start = 0.6f.gridUnitsAsDp())) {
             val duration = block.durationSeconds?.let { " · " + formatDuration(it) } ?: ""
@@ -789,7 +791,7 @@ private fun AudioView(
             block.caption?.let { Text(text = it, style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent)) }
             if (failed) {
                 Text(
-                    text = "This recording could not be played.",
+                    text = LocalStrings.current.recordingFailed,
                     style = mutedStyle(ArticleTypography.CAPTION_EM, scalePercent).copy(fontStyle = FontStyle.Italic),
                 )
             }

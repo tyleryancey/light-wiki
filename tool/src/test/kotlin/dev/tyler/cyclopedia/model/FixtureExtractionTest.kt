@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.model
 
+import dev.tyler.cyclopedia.lang.Strings
 import dev.tyler.cyclopedia.parser.HtmlTree
 import dev.tyler.cyclopedia.pipeline.ArticlePipeline
 import kotlin.test.Test
@@ -113,7 +114,7 @@ class FixtureExtractionTest {
     fun `fourier transform draws every display equation`() {
         val doc = extract("fourier-transform")
         val drawn = doc.blocks.count { it is Block.Equation }
-        val noted = doc.blocks.count { it == Block.Notice(Notices.EQUATION) }
+        val noted = doc.blocks.count { it == Block.Notice(Strings.EN.equationNotShown) }
         assertTrue(drawn > 50, "display equations must become Equation blocks, got $drawn")
         assertEquals(0, noted, "matrices, cases and aligned systems are drawn too")
         assertFalse("displaystyle" in bodyText(doc), "no TeX source anywhere on the page")
@@ -148,9 +149,9 @@ class FixtureExtractionTest {
             "quadratic-formula",
         )) {
             val doc = extract(slug)
-            assertEquals(0, doc.blocks.count { it == Block.Notice(Notices.EQUATION) }, slug)
+            assertEquals(0, doc.blocks.count { it == Block.Notice(Strings.EN.equationNotShown) }, slug)
             val inlineNotes = doc.blocks.filterIsInstance<Block.Paragraph>()
-                .sumOf { p -> p.spans.count { it.text == Notices.INLINE_EQUATION } }
+                .sumOf { p -> p.spans.count { it.text == Strings.EN.inlineEquationNotShown } }
             assertEquals(0, inlineNotes, slug)
             assertTrue(doc.blocks.filterIsInstance<Block.Paragraph>().any { p -> p.spans.any { it.math } }, slug)
         }

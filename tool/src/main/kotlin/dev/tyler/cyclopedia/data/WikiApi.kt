@@ -1,5 +1,6 @@
 package dev.tyler.cyclopedia.data
 
+import dev.tyler.cyclopedia.lang.WikiLanguage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
@@ -51,7 +52,10 @@ data class ParsePayload(val title: String = "", val text: String = "")
  * pattern. Asserted at the client seam on every request, which makes the
  * vetting-defense claim mechanical:
  *
- * - `en.wikipedia.org` — the API (search, pageprops, parse).
+ * - The fourteen language editions in [WikiLanguage.ALL] (`en.wikipedia.org`,
+ *   `de.wikipedia.org`, …) — the API (search, pageprops, parse) of whichever
+ *   one the reader picked. Listed host by host: a `*.wikipedia.org` pattern
+ *   would also admit wikis the tool does not ship (`ru`, `test`, `www`).
  * - `upload.wikimedia.org` — original media files: audio clips, and the
  *   images that are not thumbnails.
  * - `thumb.wikimedia.org` — article image thumbnails. Wikipedia moved its
@@ -61,8 +65,7 @@ data class ParsePayload(val title: String = "", val text: String = "")
  *   rendering; the renderer credits it under every map).
  */
 object WikiHosts {
-    val ALLOWED = setOf(
-        "en.wikipedia.org",
+    val ALLOWED: Set<String> = WikiLanguage.ALL.map { it.host }.toSet() + setOf(
         "upload.wikimedia.org",
         "thumb.wikimedia.org",
         "maps.wikimedia.org",
@@ -118,16 +121,17 @@ object WikiHttp {
 
 // --- API surface ---
 
+/** Every call names the wiki it asks: [WikiLanguage.host]. */
 interface WikiApi {
-    suspend fun search(query: String): SearchResponse
-    suspend fun pageProps(title: String): PagepropsResponse
-    suspend fun parseArticle(title: String): ParseResponse
+    suspend fun search(language: WikiLanguage, query: String): SearchResponse
+    suspend fun pageProps(language: WikiLanguage, title: String): PagepropsResponse
+    suspend fun parseArticle(language: WikiLanguage, title: String): ParseResponse
 }
 
 /**
  * Live MediaWiki client — Ktor with the OkHttp engine (the `examples/weather`
  * stack). GET only, `formatversion=2`, descriptive User-Agent per Wikimedia
- * etiquette, and the two-host allowlist asserted on every request.
+ * etiquette, and the host allowlist asserted on every request.
  */
 class KtorWikiApi : WikiApi {
 
@@ -147,18 +151,16 @@ class KtorWikiApi : WikiApi {
         return response.body()
     }
 
-    override suspend fun search(query: String): SearchResponse =
-        get("$BASE?action=query&list=search&srsearch=${enc(query)}&srlimit=20&format=json&formatversion=2")
+    override suspend fun search(language: WikiLanguage, query: String): SearchResponse =
+        get("${base(language)}?action=query&list=search&srsearch=${enc(query)}&srlimit=20&format=json&formatversion=2")
 
-    override suspend fun pageProps(title: String): PagepropsResponse =
-        get("$BASE?action=query&prop=pageprops&ppprop=disambiguation&redirects=1&titles=${enc(title)}&format=json&formatversion=2")
+    override suspend fun pageProps(language: WikiLanguage, title: String): PagepropsResponse =
+        get("${base(language)}?action=query&prop=pageprops&ppprop=disambiguation&redirects=1&titles=${enc(title)}&format=json&formatversion=2")
 
-    override suspend fun parseArticle(title: String): ParseResponse =
-        get("$BASE?action=parse&prop=text&redirects=1&page=${enc(title)}&format=json&formatversion=2")
+    override suspend fun parseArticle(language: WikiLanguage, title: String): ParseResponse =
+        get("${base(language)}?action=parse&prop=text&redirects=1&page=${enc(title)}&format=json&formatversion=2")
 
     private fun enc(s: String): String = URLEncoder.encode(s.trim(), Charsets.UTF_8.name())
 
-    private companion object {
-        const val BASE = "https://en.wikipedia.org/w/api.php"
-    }
+    private fun base(language: WikiLanguage): String = "https://${language.host}/w/api.php"
 }

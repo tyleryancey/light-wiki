@@ -34,7 +34,11 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import androidx.compose.runtime.CompositionLocalProvider
+import dev.tyler.cyclopedia.lang.Strings
+import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.model.ArticleDocument
+import dev.tyler.cyclopedia.pipeline.friendlyErrorMessage
 import dev.tyler.cyclopedia.model.Block
 import dev.tyler.cyclopedia.ui.render.ArticleAudio
 import dev.tyler.cyclopedia.ui.render.ArticleTypography
@@ -54,6 +58,7 @@ sealed interface LinkTarget {
 }
 
 class ArticleViewModel(
+    private val language: WikiLanguage,
     private val title: String,
     private val scale: ScalePreference,
 ) : LoadableViewModel<ArticleDocument>() {
@@ -65,7 +70,7 @@ class ArticleViewModel(
         load()
     }
 
-    override suspend fun fetch(): ArticleDocument = CyclopediaGraph.repository.article(title)
+    override suspend fun fetch(): ArticleDocument = CyclopediaGraph.repository.article(language, title)
 
     fun increaseScale() = scale.set(ArticleTypography.stepUp(scalePercent.value))
 
@@ -85,7 +90,7 @@ class ArticleViewModel(
         resolving = true
         viewModelScope.launch {
             val chooser = try {
-                CyclopediaGraph.repository.isDisambiguation(target)
+                CyclopediaGraph.repository.isDisambiguation(language, target)
             } catch (e: CancellationException) {
                 resolving = false
                 throw e
@@ -108,9 +113,13 @@ private sealed interface ArticleOverlay {
     data class Zoom(val start: Int) : ArticleOverlay
 }
 
-/** One finite article; the screen ends where the article ends. */
+/**
+ * One finite article from [language]'s wiki; the screen ends where the
+ * article ends. Its hatnote links stay on the same wiki.
+ */
 class ArticleScreen(
     sealedActivity: SealedLightActivity,
+    private val language: WikiLanguage,
     private val title: String,
 ) : LightScreen<Unit, ArticleViewModel>(sealedActivity) {
 
@@ -124,7 +133,7 @@ class ArticleScreen(
 
     override fun createViewModel(): ArticleViewModel {
         Images.initDiskCache(lightContext.filesDir) // before any image load — idempotent
-        return ArticleViewModel(title, CyclopediaGraph.scalePreference(lightContext.dataStore))
+        return ArticleViewModel(language, title, CyclopediaGraph.scalePreference(lightContext.dataStore))
     }
 
     override fun willHide() {
@@ -150,7 +159,9 @@ class ArticleScreen(
      */
     @Composable
     override fun Content() {
-        key(this) { Article() }
+        key(this) {
+            CompositionLocalProvider(LocalStrings provides Strings.of(language)) { Article() }
+        }
     }
 
     @Composable
@@ -159,6 +170,7 @@ class ArticleScreen(
         val mode by viewModel.mode.collectAsState()
         val scale by viewModel.scalePercent.collectAsState()
         val audioState by audio.state.collectAsState()
+        val strings = LocalStrings.current
 
         val scope = rememberCoroutineScope()
         var overlay by remember { mutableStateOf<ArticleOverlay?>(null) }
@@ -168,11 +180,11 @@ class ArticleScreen(
             when (val target = linkTarget) {
                 is LinkTarget.Chooser -> {
                     viewModel.linkConsumed()
-                    navigateTo({ activity -> DisambiguationScreen(activity, target.title) })
+                    navigateTo({ activity -> DisambiguationScreen(activity, language, target.title) })
                 }
                 is LinkTarget.Article -> {
                     viewModel.linkConsumed()
-                    navigateTo({ activity -> ArticleScreen(activity, target.title) })
+                    navigateTo({ activity -> ArticleScreen(activity, language, target.title) })
                 }
                 null -> Unit
             }
@@ -196,7 +208,7 @@ class ArticleScreen(
                         leftButton = LightBarButton.LightIcon(
                             icon = LightIcons.BACK,
                             onClick = { goBack() },
-                            contentDescription = "Back",
+                            contentDescription = strings.back,
                         ),
                         // Tapping the title returns to the top of the article.
                         center = LightTopBarCenter.Text(title, onClick = { scope.launch { listState.scrollToItem(0) } }),
@@ -204,7 +216,7 @@ class ArticleScreen(
                             LightBarButton.LightIcon(
                                 icon = LightIcons.LIST,
                                 onClick = { overlay = ArticleOverlay.Contents },
-                                contentDescription = "Contents",
+                                contentDescription = strings.contents,
                             )
                         } else {
                             null
@@ -212,10 +224,10 @@ class ArticleScreen(
                         modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()),
                     )
                     when (val m = mode) {
-                        is LoadableViewModel.Mode.Loading -> StatusLine("Loading…")
+                        is LoadableViewModel.Mode.Loading -> StatusLine(strings.loading)
 
                         is LoadableViewModel.Mode.Error ->
-                            ErrorRetry(m.message) { viewModel.load() }
+                            ErrorRetry(friendlyErrorMessage(m.cause, strings)) { viewModel.load() }
 
                         is LoadableViewModel.Mode.Loaded -> {
                             BlockRenderer(
@@ -238,12 +250,12 @@ class ArticleScreen(
                                 items = listOf(
                                     LightBarButton.Icon(
                                         painter = smaller,
-                                        contentDescription = "Smaller text",
+                                        contentDescription = strings.smallerText,
                                         onClick = viewModel::decreaseScale,
                                     ),
                                     LightBarButton.Icon(
                                         painter = larger,
-                                        contentDescription = "Larger text",
+                                        contentDescription = strings.largerText,
                                         onClick = viewModel::increaseScale,
                                     ),
                                 ),
@@ -287,6 +299,7 @@ private fun ContentsOverlay(
     onTop: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val strings = LocalStrings.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -296,16 +309,16 @@ private fun ContentsOverlay(
             leftButton = LightBarButton.LightIcon(
                 icon = LightIcons.BACK,
                 onClick = onClose,
-                contentDescription = "Close contents",
+                contentDescription = strings.closeContents,
             ),
-            center = LightTopBarCenter.Text("Contents"),
+            center = LightTopBarCenter.Text(strings.contents),
             modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()),
         )
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            // "(Top)", as Wikipedia's own contents begins: back to the lead.
+            // "(Top)", as Wikipedia's own contents begins (in its words): back to the lead.
             item(key = "top") {
                 LightText(
-                    text = "(Top)",
+                    text = strings.top,
                     variant = LightTextVariant.Copy,
                     modifier = Modifier
                         .fillMaxWidth()

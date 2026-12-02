@@ -2,7 +2,6 @@ package dev.tyler.cyclopedia.ui
 
 import androidx.lifecycle.viewModelScope
 import com.thelightphone.sdk.LightViewModel
-import dev.tyler.cyclopedia.pipeline.friendlyErrorMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -17,7 +16,8 @@ abstract class LoadableViewModel<T> : LightViewModel<Unit>() {
     sealed interface Mode<out T> {
         data object Loading : Mode<Nothing>
         data class Loaded<T>(val value: T) : Mode<T>
-        data class Error(val message: String) : Mode<Nothing>
+        /** [cause] is worded by the screen, in its reading language (`friendlyErrorMessage`). */
+        data class Error(val cause: Throwable) : Mode<Nothing>
     }
 
     val mode = MutableStateFlow<Mode<T>>(Mode.Loading)
@@ -30,7 +30,7 @@ abstract class LoadableViewModel<T> : LightViewModel<Unit>() {
             mode.value = try {
                 Mode.Loaded(fetch())
             } catch (e: Exception) {
-                Mode.Error(friendlyErrorMessage(e))
+                Mode.Error(e)
             }
         }
     }

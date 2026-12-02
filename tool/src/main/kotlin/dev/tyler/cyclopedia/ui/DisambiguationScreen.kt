@@ -27,33 +27,47 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import androidx.compose.runtime.CompositionLocalProvider
+import dev.tyler.cyclopedia.lang.Strings
+import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.pipeline.DisambiguationSection
+import dev.tyler.cyclopedia.pipeline.friendlyErrorMessage
 
-class DisambiguationViewModel(private val title: String) : LoadableViewModel<List<DisambiguationSection>>() {
+class DisambiguationViewModel(
+    private val language: WikiLanguage,
+    private val title: String,
+) : LoadableViewModel<List<DisambiguationSection>>() {
 
     init {
         load()
     }
 
     override suspend fun fetch(): List<DisambiguationSection> =
-        CyclopediaGraph.repository.disambigSections(title)
+        CyclopediaGraph.repository.disambigSections(language, title)
 }
 
-/** The chooser — the app's only navigation surface. Bounded by the page's own entries. */
+/** The chooser for an ambiguous title, on [language]'s wiki. Bounded by the page's own entries. */
 class DisambiguationScreen(
     sealedActivity: SealedLightActivity,
+    private val language: WikiLanguage,
     private val title: String,
 ) : LightScreen<Unit, DisambiguationViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<DisambiguationViewModel>
         get() = DisambiguationViewModel::class.java
 
-    override fun createViewModel(): DisambiguationViewModel = DisambiguationViewModel(title)
+    override fun createViewModel(): DisambiguationViewModel = DisambiguationViewModel(language, title)
 
     @Composable
     override fun Content() {
+        CompositionLocalProvider(LocalStrings provides Strings.of(language)) { Chooser() }
+    }
+
+    @Composable
+    private fun Chooser() {
         val themeColors by LightThemeController.colors.collectAsState()
         val mode by viewModel.mode.collectAsState()
+        val strings = LocalStrings.current
 
         LightTheme(colors = themeColors) {
             Column(
@@ -65,16 +79,16 @@ class DisambiguationScreen(
                     leftButton = LightBarButton.LightIcon(
                         icon = LightIcons.BACK,
                         onClick = { goBack() },
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                     ),
                     center = LightTopBarCenter.Text(title),
                     modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                 )
                 when (val m = mode) {
-                    is LoadableViewModel.Mode.Loading -> StatusLine("Loading…")
+                    is LoadableViewModel.Mode.Loading -> StatusLine(strings.loading)
 
                     is LoadableViewModel.Mode.Error ->
-                        ErrorRetry(m.message) { viewModel.load() }
+                        ErrorRetry(friendlyErrorMessage(m.cause, strings)) { viewModel.load() }
 
                     is LoadableViewModel.Mode.Loaded -> {
                         // One navigation per visit. LightClickable is a bare Modifier.clickable
@@ -106,7 +120,7 @@ class DisambiguationScreen(
                                             .lightClickable {
                                                 if (!picked) {
                                                     picked = true
-                                                    navigateTo({ activity -> ArticleScreen(activity, entry.title) })
+                                                    navigateTo({ activity -> ArticleScreen(activity, language, entry.title) })
                                                 }
                                             }
                                             .padding(horizontal = 1f.gridUnitsAsDp())

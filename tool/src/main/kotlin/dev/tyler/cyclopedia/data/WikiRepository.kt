@@ -1,5 +1,7 @@
 package dev.tyler.cyclopedia.data
 
+import dev.tyler.cyclopedia.lang.Strings
+import dev.tyler.cyclopedia.lang.WikiLanguage
 import dev.tyler.cyclopedia.model.ArticleDocument
 import dev.tyler.cyclopedia.parser.HtmlTree
 import dev.tyler.cyclopedia.pipeline.ArticlePipeline
@@ -17,54 +19,60 @@ data class SearchResult(val title: String, val snippet: String)
  * Suspend facade over [WikiApi] with bounded in-memory caches (process-scoped,
  * nothing persisted). Caches hold *parsed models*, never raw HTML. Parsing
  * runs on [kotlinx.coroutines.Dispatchers.Default], off the main thread.
+ * Every entry is keyed by its wiki as well: "Mercury" on de is a different
+ * page from "Mercury" on en.
  */
 class WikiRepository(private val api: WikiApi) {
 
-    private val searchCache = LruCache<String, List<SearchResult>>(32)
-    private val disambigCache = LruCache<String, List<DisambiguationSection>>(64)
-    private val disambigFlagCache = LruCache<String, Boolean>(64)
-    private val articleCache = LruCache<String, ArticleDocument>(16)
+    private val searchCache = LruCache<Pair<String, String>, List<SearchResult>>(32)
+    private val disambigCache = LruCache<Pair<String, String>, List<DisambiguationSection>>(64)
+    private val disambigFlagCache = LruCache<Pair<String, String>, Boolean>(64)
+    private val articleCache = LruCache<Pair<String, String>, ArticleDocument>(16)
 
-    suspend fun search(query: String): List<SearchResult> {
-        val key = query.trim()
+    suspend fun search(language: WikiLanguage, query: String): List<SearchResult> {
+        val trimmed = query.trim()
+        val key = language.code to trimmed
         searchCache.get(key)?.let { return it }
-        val hits = api.search(key).query?.search
+        val hits = api.search(language, trimmed).query?.search
             ?: apiError() // MediaWiki errors arrive as 200 + {"error":...} with no query key
         val results = hits.map { SearchResult(it.title, stripSnippetHtml(it.snippet)) }
         searchCache.put(key, results)
         return results
     }
 
-    suspend fun isDisambiguation(title: String): Boolean {
-        disambigFlagCache.get(title)?.let { return it }
-        val pages = api.pageProps(title).query?.pages ?: apiError()
+    suspend fun isDisambiguation(language: WikiLanguage, title: String): Boolean {
+        val key = language.code to title
+        disambigFlagCache.get(key)?.let { return it }
+        val pages = api.pageProps(language, title).query?.pages ?: apiError()
         val flag = pages.firstOrNull()?.isDisambiguation == true
-        disambigFlagCache.put(title, flag)
+        disambigFlagCache.put(key, flag)
         return flag
     }
 
-    suspend fun disambigSections(title: String): List<DisambiguationSection> {
-        disambigCache.get(title)?.let { return it }
-        val html = fetchParseText(title)
+    suspend fun disambigSections(language: WikiLanguage, title: String): List<DisambiguationSection> {
+        val key = language.code to title
+        disambigCache.get(key)?.let { return it }
+        val html = fetchParseText(language, title)
         val sections = withContext(Dispatchers.Default) {
-            DisambigParser.parse(HtmlTree.parse(html))
+            DisambigParser.parse(HtmlTree.parse(html), language)
         }
-        disambigCache.put(title, sections)
+        disambigCache.put(key, sections)
         return sections
     }
 
-    suspend fun article(title: String): ArticleDocument {
-        articleCache.get(title)?.let { return it }
-        val html = fetchParseText(title)
+    suspend fun article(language: WikiLanguage, title: String): ArticleDocument {
+        val key = language.code to title
+        articleCache.get(key)?.let { return it }
+        val html = fetchParseText(language, title)
         val doc = withContext(Dispatchers.Default) {
-            ArticleDocument.from(ArticlePipeline.process(HtmlTree.parse(html)))
+            ArticleDocument.from(ArticlePipeline.process(HtmlTree.parse(html), language), Strings.of(language))
         }
-        articleCache.put(title, doc)
+        articleCache.put(key, doc)
         return doc
     }
 
-    private suspend fun fetchParseText(title: String): String =
-        api.parseArticle(title).parse?.text ?: apiError()
+    private suspend fun fetchParseText(language: WikiLanguage, title: String): String =
+        api.parseArticle(language, title).parse?.text ?: apiError()
 
     /**
      * A 2xx response whose expected payload key is absent is a MediaWiki

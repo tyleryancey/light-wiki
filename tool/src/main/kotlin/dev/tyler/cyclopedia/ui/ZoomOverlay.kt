@@ -45,7 +45,6 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import dev.tyler.cyclopedia.model.Block
 import dev.tyler.cyclopedia.model.FigureKind
-import dev.tyler.cyclopedia.model.Notices
 import dev.tyler.cyclopedia.ui.render.Images
 
 private val GRAYSCALE = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -62,6 +61,7 @@ internal fun ZoomOverlay(figures: List<Block.Figure>, start: Int, onClose: () ->
     val pager = rememberPagerState(initialPage = start.coerceIn(0, figures.lastIndex)) { figures.size }
     var zoomedPage by remember { mutableStateOf(-1) }
     val current = figures[pager.currentPage]
+    val strings = LocalStrings.current
 
     Column(
         modifier = Modifier
@@ -72,9 +72,9 @@ internal fun ZoomOverlay(figures: List<Block.Figure>, start: Int, onClose: () ->
             leftButton = LightBarButton.LightIcon(
                 icon = LightIcons.BACK,
                 onClick = onClose,
-                contentDescription = "Close image",
+                contentDescription = strings.closeImage,
             ),
-            center = if (figures.size > 1) LightTopBarCenter.Text("${pager.currentPage + 1} of ${figures.size}") else null,
+            center = if (figures.size > 1) LightTopBarCenter.Text(strings.fill(strings.pageOf, "${pager.currentPage + 1}", "${figures.size}")) else null,
             modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()),
         )
         HorizontalPager(
@@ -93,8 +93,8 @@ internal fun ZoomOverlay(figures: List<Block.Figure>, start: Int, onClose: () ->
             )
         }
         val note = when (current.kind) {
-            FigureKind.MAP -> Notices.MAP_CREDIT
-            FigureKind.VIDEO_STILL -> Notices.VIDEO
+            FigureKind.MAP -> strings.mapCredit
+            FigureKind.VIDEO_STILL -> strings.videoNotShown
             FigureKind.IMAGE -> null
         }
         listOfNotNull(current.caption, note).forEach { line ->
@@ -131,6 +131,7 @@ private fun ZoomPage(figure: Block.Figure, onZoomed: (Boolean) -> Unit) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var container by remember { mutableStateOf(IntSize.Zero) }
+    val strings = LocalStrings.current
 
     Box(
         contentAlignment = Alignment.Center,
@@ -140,8 +141,8 @@ private fun ZoomPage(figure: Block.Figure, onZoomed: (Boolean) -> Unit) {
             .onSizeChanged { container = it },
     ) {
         when (load) {
-            is PageLoad.Loading -> Text(text = "Loading…", style = LightThemeTokens.typography.detail.copy(color = LightThemeTokens.colors.contentSecondary))
-            is PageLoad.Failed -> Text(text = "This picture could not be loaded.", style = LightThemeTokens.typography.detail.copy(color = LightThemeTokens.colors.contentSecondary))
+            is PageLoad.Loading -> Text(text = strings.loading, style = LightThemeTokens.typography.detail.copy(color = LightThemeTokens.colors.contentSecondary))
+            is PageLoad.Failed -> Text(text = strings.pictureFailed, style = LightThemeTokens.typography.detail.copy(color = LightThemeTokens.colors.contentSecondary))
             is PageLoad.Ready -> {
                 val bitmap = load.bitmap
                 fun clamp(candidate: Offset, scale: Float): Offset {
@@ -157,7 +158,7 @@ private fun ZoomPage(figure: Block.Figure, onZoomed: (Boolean) -> Unit) {
                 }
                 Image(
                     bitmap = bitmap,
-                    contentDescription = figure.caption ?: figure.alt ?: "Image",
+                    contentDescription = figure.caption ?: figure.alt ?: strings.image,
                     contentScale = ContentScale.Fit,
                     colorFilter = GRAYSCALE,
                     modifier = Modifier

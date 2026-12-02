@@ -13,6 +13,8 @@ Identity: repo **`light-cyclopedia`**, id **`dev.tyler.cyclopedia`**, label **`C
 > **Amendment 2026-11-29 — links and navigation (Tyler).** Links in every hatnote ("For other uses, see …", "Main article: …", "See also: …") open that article (or its disambiguation chooser) on top of the current one; back returns to the same place. Every other link is still plain text. Tapping the title or "(Top)" in the contents returns to the top. Headings, pictures (alt text) and links carry accessibility semantics. History and saved articles stay out; the chain of hatnote hops is not capped. No new stored value, host or permission. (Scroll-wheel paging was built and then removed the same day.)
 >
 > **Amendment 2026-11-29 — round 2 (Tyler).** Equations are drawn in two dimensions (fractions, roots, scripts, limits, stretched delimiters, accents, braces, matrices, cases, aligned systems) in the serif face; wide display math shrinks to 70% and then scrolls. Nothing left out disappears unannounced: dropped sections, navigation boxes, sidebars, boxes of links, charts, unknown blocks and media the reader cannot play each leave a note where they were, grouped when adjacent. Every hatnote is shown (unlinked), message boxes show as banners, inline maintenance tags ("[citation needed]") show as muted superscripts, numbered equations keep their numbers, and `<pre>`, `<hr>` and paragraph line breaks are kept. No new host, permission or stored value. `rendering-exclusions.md` v6 records each change and, in §11, what still does not draw exactly.
+>
+> **Amendment 2026-11-29 — reading languages (Tyler).** The reader reads fourteen Wikipedia editions: English, Simple English, German, French, Swedish, Dutch, Spanish, Italian, Polish, Portuguese, Catalan, Indonesian, Finnish and Danish — the languages the LP3 keyboard can spell with its long-press accent layer. A badge on the Search top bar opens a list of the fourteen, each named in its own language; the pick is the reading language, remembered as the tool's second stored value (a display preference, beside the text size). Search, the chooser and articles come from that language's wiki; every screen, note and error is written in that language, with its plurals, list joining and quotation marks; hatnote links stay in the wiki they came from. The fourteen wiki hosts replace `en.wikipedia.org`, so the allowlist is seventeen exact hosts; no new permission. Translations are machine-made, checked against Wikipedia's own interface messages, and await native review. Not ported from the dev repo: the search-from-article shortcut. `rendering-exclusions.md` v7 §12 records each wiki's markup.
 
 ---
 
@@ -22,15 +24,15 @@ Identity: repo **`light-cyclopedia`**, id **`dev.tyler.cyclopedia`**, label **`C
 
 | Area | Frozen scope |
 |---|---|
-| Search | Typed query via the SDK input pattern; max 20 results (`srlimit=20`), title + plain-text snippet with `…` truncation. No search history, no suggestions. |
+| Search | Typed query via the SDK input pattern; max 20 results (`srlimit=20`), title + plain-text snippet with `…` truncation, from the reading language's wiki (since 2026-11-29). No search history, no suggestions. |
 | Disambiguation | `pageprops` check; native chooser list (bounded; namespace/red-link/interwiki filtering per `rendering-exclusions.md` §8). With hatnote links, one of two navigation surfaces (amended 2026-11-29). |
 | Article | Native Compose rendering of: headings (h2–h6), paragraphs with bold/italic/superscript/subscript inline spans, bulleted/ordered lists (any depth), blockquotes, hatnotes (their links to other articles tappable, since 2026-11-29) and message-box banners (unlinked), preformatted text, **images with captions (grayscale-filtered), galleries as a vertical stack, maps with an OpenStreetMap credit, video as its poster still**, **infobox as a card placed after the lead paragraph** (D7) with rows, section headers and pictures, **tables as an aligned grid** (shared column widths, row/column spans, colors as grays, horizontal scroll when wide), **equations drawn in two dimensions from MathML** (a note in place of one that cannot be drawn), tap-to-play Commons audio, **a note in place of anything left out**. A finite table of contents and tap-to-zoom over the article's own pictures. *(Amended 2026-11-28 and 2026-11-29.)* |
 | Pipeline | Full port of the May semantics: appendix-section drop (D4), **all `<a>` unwrapped** (D2), clutter strip incl. redirects, navboxes and series sidebars (D8; since 2026-11-29 hatnotes and message boxes are kept, and navboxes, sidebars and dropped sections leave a note), `sup.reference` removal, noscript-image promotion, `//`→`https:` src fix, infobox reflow. `rendering-exclusions.md` carries forward as the living spec (v4). |
-| Reading controls | A/A text size (steps of 10, bounds 80–180, default 110 — D6 continuity), persisted via DataStore. The app's only setting. |
+| Reading controls | A/A text size (steps of 10, bounds 80–180, default 110 — D6 continuity), persisted via DataStore; and, since 2026-11-29, the reading language — one of fourteen Wikipedia editions, chosen from a list of their own names and persisted the same way. The app's only two settings. |
 | Navigation | Search → (chooser) → article; within-session article stack so chooser→entry→back returns to the chooser (May behavior, `MainActivity.kt:48–52`), rebuilt on the SDK's own back-stack primitives. |
 | Errors/offline | Calm mapped copy + Retry (port `ErrorMessages.kt`); airplane-mode-clean on every screen. |
 | Chrome | `sdk:ui` throughout; `LightThemeTokens` only (no color literals); portrait-locked. |
-| Source | `en.wikipedia.org` API + images and audio from `upload.wikimedia.org`, `thumb.wikimedia.org` and `maps.wikimedia.org`. Nothing else, ever. *(Amended 2026-11-28: Wikipedia moved its thumbnails to `thumb.wikimedia.org`.)* |
+| Source | The reading language's Wikipedia API (one of fourteen exact hosts, `en.wikipedia.org` by default) + images and audio from `upload.wikimedia.org`, `thumb.wikimedia.org` and `maps.wikimedia.org`. Nothing else, ever. *(Amended 2026-11-28: Wikipedia moved its thumbnails to `thumb.wikimedia.org`. Amended 2026-11-29: fourteen language editions.)* |
 
 ### Resolutions of the May audit's open dispositions (`rendering-exclusions.md` §10) for v1
 
@@ -45,7 +47,7 @@ Identity: repo **`light-cyclopedia`**, id **`dev.tyler.cyclopedia`**, label **`C
 
 ### Out — post-approval backlog (cut, not canceled)
 
-Gallery rendering · color-cell glyph substitution · "Not to be confused" carve-out · MathML/table-grid fidelity · in-article section jump (finite TOC) · image tap-to-zoom · pinned/offline articles (would need a storage + privacy story argued in an updated defense) · additional Wikipedia languages · search-from-article shortcut. **Every backlog item ships only after the re-vetting question (§6.1) is answered.**
+Gallery rendering · color-cell glyph substitution · "Not to be confused" carve-out · MathML/table-grid fidelity · in-article section jump (finite TOC) · image tap-to-zoom · pinned/offline articles (would need a storage + privacy story argued in an updated defense) · search-from-article shortcut. *(Additional Wikipedia languages moved into v1 on 2026-11-29.)* **Every backlog item ships only after the re-vetting question (§6.1) is answered.**
 
 ### Never (carried from the locked DON'T list — D2/D10; scope-change requires a plan amendment, not a milestone)
 
@@ -53,9 +55,9 @@ In-article links (except hatnotes, amended 2026-11-29) · history · bookmarks �
 
 ## 2. Screens and flows (SDK framework mapping)
 
-Three screens, per-screen `LightViewModel<R>`, exactly one `@InitialScreen`, one `@EntryPoint object : LightEntryPoint` with empty hooks (no push, no jobs). (`sdk/client/src/main/kotlin/com/thelightphone/sdk/{LightScreen.kt:11,51, LightViewModel.kt:6, InitialScreen.kt:8, EntryPoint.kt:10–12}`.)
+Four screens (three until 2026-11-29), per-screen `LightViewModel<R>`, exactly one `@InitialScreen`, one `@EntryPoint object : LightEntryPoint` with empty hooks (no push, no jobs). (`sdk/client/src/main/kotlin/com/thelightphone/sdk/{LightScreen.kt:11,51, LightViewModel.kt:6, InitialScreen.kt:8, EntryPoint.kt:10–12}`.) Every screen speaks the reading language (`LocalStrings`); a chooser or article keeps the wiki it was opened from.
 
-1. **SearchScreen** (`@InitialScreen`) — `LightTopBar` "Cyclopedia"; `LightTextField` displays the current query (it is read-only by design — sdk-facts §11) and opens **`LightTextInputEditor`** (full-screen, `rememberTextFieldState` + `keyboardOptionsFlow`; the `examples/weather` typed-search pattern; `sdk/ui/.../LightTextInputEditor.kt:46,95`). Submit → results list (≤20 rows: title + snippet, `lightClickable`). States: idle (hint copy), loading, results, empty ("No articles found."), error+Retry.
+1. **SearchScreen** (`@InitialScreen`) — `LightTopBar` "Cyclopedia" with the reading language's badge at the right ("EN", "DE", … — since 2026-11-29), which opens **LanguageScreen**: the fourteen editions, each named in its own language; a tap sets the reading language and returns. A different language clears the query and results. `LightTextField` displays the current query (it is read-only by design — sdk-facts §11) and opens **`LightTextInputEditor`** (full-screen, `rememberTextFieldState` + `keyboardOptionsFlow`; the `examples/weather` typed-search pattern; `sdk/ui/.../LightTextInputEditor.kt:46,95`). Submit → results list (≤20 rows: title + snippet, `lightClickable`). States: idle (hint copy), loading, results, empty ("No articles found."), error+Retry.
 2. **DisambiguationScreen** — chooser list of entries (title + description); tap → ArticleScreen for that title. Bounded; no other affordances.
 3. **ArticleScreen** — `LightTopBar` with ellipsized title; body = `LazyColumn` of rendered blocks; bottom bar: small-A / large-A `LightBarButton`s. Back pops the article stack (chooser round-trips preserved), then returns to Search.
 
@@ -69,7 +71,11 @@ tool/src/main/kotlin/dev/tyler/cyclopedia/
   data/      WikiApi.kt             Ktor client (OkHttp engine — examples/weather/WeatherApi.kt:3–7 pattern),
                                     3 endpoints (search / pageprops / parse), kotlinx-serialization DTOs,
                                     UA "Cyclopedia/<version> (+https://github.com/tyleryancey/light-cyclopedia)"
-             WikiRepository.kt      bounded LRUs (search 32 / disambig 64 / article-model 16), suspend facade
+             WikiRepository.kt      bounded LRUs (search 32 / disambig 64 / article-model 16), keyed by wiki
+                                    and title, suspend facade
+  lang/      WikiLanguage.kt        the fourteen editions (code / host / autonym / badge)   ← 2026-11-29
+             Strings*.kt            every word the tool shows, per language, with plural and list rules
+             AppendixIds.kt · Namespaces.kt · Markup.kt   each wiki's sections, namespaces and markup
   parser/    HtmlLexer.kt           tokenizer: tags, attrs, text, named+numeric entities, void elements,
                                     raw-skip for script/style   ← pure JVM
              HtmlTree.kt            tolerant tree builder for the legacy-parse subset   ← pure JVM
@@ -90,18 +96,18 @@ tool/src/test/kotlin/...              parser/, pipeline/, model/ tests — the p
 
 The parser is **not** a general HTML5 parser: it is scoped to the tag/attribute/entity repertoire actually observed in `action=parse&prop=text` output, held honest by fixtures (real captured article HTML, checked into `tool/src/test/resources/`). The May tests' fixtures + assertions (61 tests, 01 §3) are the porting substrate. `rendering-exclusions.md` v4 lives in the repo and stays the audit contract; its checklist greps re-point at the new files.
 
-**Storage:** DataStore (via the SDK context) for exactly one value: `textScalePercent: Int`. No Room, no files, nothing else persisted. All caches in-memory, bounded, process-scoped (D11).
+**Storage:** DataStore (via the SDK context) for exactly two values: `textScalePercent: Int` and, since 2026-11-29, `languageCode: String` (the reading language) — both display preferences, never a record of what was read. No Room, no saved pages, nothing else persisted beyond the 16 MB image cache (amended 2026-11-28). All caches in-memory, bounded, process-scoped (D11).
 
 **Offline/error:** every network call is wrapped once at the repository seam; failures map through `ErrorMessages`; screens show copy + Retry. No connectivity monitoring (no `ACCESS_NETWORK_STATE` — 02 §1). Images fail soft and silently (figure dropped). Airplane-mode walk of all three screens is a milestone gate.
 
 ## 4. Network contract
 
-Base `https://en.wikipedia.org/w/api.php`, `formatversion=2`, GET only (May recipes, wiki `CLAUDE.md` API §1–3):
+Base `https://<host>/w/api.php` for the reading language's host (`en.wikipedia.org` by default; one of fourteen since 2026-11-29), `formatversion=2`, GET only (May recipes, wiki `CLAUDE.md` API §1–3):
 1. search: `action=query&list=search&srsearch=<q>&srlimit=20`
 2. disambiguation: `action=query&prop=pageprops&ppprop=disambiguation&redirects=1&titles=<t>`
 3. article: `action=parse&prop=text&redirects=1&page=<t>` (legacy parser output — D5 stands for v1; Parsoid remains a someday question)
 
-Plus image and audio GETs to `upload.wikimedia.org`, `thumb.wikimedia.org` and `maps.wikimedia.org` only (rewritten protocol-relative srcs, `utm_*` tracking parameters stripped — `HtmlProcessor.fixImages` semantics; amended 2026-11-28). Descriptive User-Agent per Wikimedia etiquette (D9), pointing at the real repo once it exists — never the phantom `…/lightwiki` URL (02 §4.2). No other host, ever; `WikiHosts.assertAllowed` enforces the four-host allowlist (one exact set, never a `*.wikimedia.org` pattern) at every client seam — API, images, and the audio player in every build type, not just debug — cheap, and it makes the defense claim mechanical (there is no `BuildConfig`/`DEBUG` guard anywhere in `tool/src/main`).
+Plus image and audio GETs to `upload.wikimedia.org`, `thumb.wikimedia.org` and `maps.wikimedia.org` only (rewritten protocol-relative srcs, `utm_*` tracking parameters stripped — `HtmlProcessor.fixImages` semantics; amended 2026-11-28). Descriptive User-Agent per Wikimedia etiquette (D9), pointing at the real repo once it exists — never the phantom `…/lightwiki` URL (02 §4.2). No other host, ever; `WikiHosts.assertAllowed` enforces the seventeen-host allowlist (the fourteen wikis plus the three media hosts — one exact set, never a `*.wikipedia.org` or `*.wikimedia.org` pattern; four hosts before 2026-11-29) at every client seam — API, images, and the audio player in every build type, not just debug — cheap, and it makes the defense claim mechanical (there is no `BuildConfig`/`DEBUG` guard anywhere in `tool/src/main`).
 
 ## 5. Permissions and `lighttool.toml`
 
@@ -136,7 +142,7 @@ Working draft, mapped point-by-point to the category rules in `references/vettin
 > - **Not commercial:** open-source (MIT, inherited from the repo root per portfolio convention), no accounts, no ads, no telemetry, no tips.
 > - **Permissions:** `["android.permission.INTERNET"]` — the article fetch is the product; there is no second permission to explain.
 > - **Dependencies:** allow-listed only (Compose, Ktor/OkHttp, kotlinx-serialization, coroutines, DataStore, kotlin-test). The HTML parser is ~small, hand-written, in-repo, and fixture-tested — no parsing dependency at all.
-> - **Data:** requests go to Wikimedia only — `en.wikipedia.org` (the API), `upload.wikimedia.org` (original files and recordings), `thumb.wikimedia.org` (article thumbnails — Wikipedia moved them there in 2026) and `maps.wikimedia.org` (the static map pictures articles already embed, credited to OpenStreetMap) — one exact four-host allowlist enforced on every request, at explicit user action. Nothing is stored beyond a text-size preference and a 16 MB cache of image responses (pictures only — no page, title or history); nothing identifies the user beyond a standard descriptive User-Agent.
+> - **Data:** requests go to Wikimedia only — the reading language's Wikipedia (the API: one of fourteen editions, English by default), `upload.wikimedia.org` (original files and recordings), `thumb.wikimedia.org` (article thumbnails — Wikipedia moved them there in 2026) and `maps.wikimedia.org` (the static map pictures articles already embed, credited to OpenStreetMap) — one exact seventeen-host allowlist enforced on every request, at explicit user action. Nothing is stored beyond two display preferences (text size and reading language) and a 16 MB cache of image responses (pictures only — no page, title or history); nothing identifies the user beyond a standard descriptive User-Agent. The reading language is a display preference, not a profile. *(Reworded 2026-11-29 for the fourteen languages.)*
 >
 > Finite-by-rule check: every list is bounded (20 results; chooser = the disambiguation page's own finite entries; article = one document), every fetch is user-initiated, and the app holds no state designed to be checked again.
 

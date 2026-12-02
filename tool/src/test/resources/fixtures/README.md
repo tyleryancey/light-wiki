@@ -1,4 +1,4 @@
-# Test fixtures — English Wikipedia API harvests
+# Test fixtures — Wikipedia API harvests
 
 The article text in these fixtures is licensed under the
 [Creative Commons Attribution-ShareAlike 4.0 License (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/),
@@ -49,3 +49,16 @@ User-Agent `LightWiki-fixture-harvest/0.2 (+https://github.com/tyleryancey/light
 | `articles/system-of-linear-equations.html` | System of linear equations (aligned systems; harvested 2026-11-29 for the 2D math layout) | https://en.wikipedia.org/wiki/System_of_linear_equations | https://en.wikipedia.org/w/api.php?action=parse&prop=text&redirects=1&page=System%20of%20linear%20equations&format=json&formatversion=2 | 2026-11-29 |
 | `articles/stokes-theorem.html` | Stokes' theorem (integrals with limits, accents, braces; harvested 2026-11-29 for the 2D math layout) | https://en.wikipedia.org/wiki/Stokes%27_theorem | https://en.wikipedia.org/w/api.php?action=parse&prop=text&redirects=1&page=Stokes%27%20theorem&format=json&formatversion=2 | 2026-11-29 |
 | `articles/actuarial-notation.html` | Actuarial notation (prescripts, overlines; harvested 2026-11-29 for the 2D math layout) | https://en.wikipedia.org/wiki/Actuarial_notation | https://en.wikipedia.org/w/api.php?action=parse&prop=text&redirects=1&page=Actuarial%20notation&format=json&formatversion=2 | 2026-11-29 |
+
+## articles/ — other language editions
+
+Captured verbatim the same way from each edition's own API on 2026-11-29, with the User-Agent
+`Cyclopedia/0.1 (+https://github.com/tyleryancey/light-cyclopedia; markup survey)`, for the
+reading-language gates (`LanguageFixtureTest`). Same license: CC BY-SA 4.0, content © the
+contributors to each Wikipedia edition.
+
+| Fixture | Article title | Source URL | API request URL | Retrieved |
+|---|---|---|---|---|
+| `articles/de-albert-einstein.html` | Albert Einstein (German: redirect hint, main-article and see-also notes, Normdaten) | https://de.wikipedia.org/wiki/Albert_Einstein | https://de.wikipedia.org/w/api.php?action=parse&prop=text&redirects=1&page=Albert%20Einstein&format=json&formatversion=2 | 2026-11-29 |
+| `articles/fr-albert-einstein.html` | Albert Einstein (French: div infobox, "Article détaillé" banners, quality label) | https://fr.wikipedia.org/wiki/Albert_Einstein | https://fr.wikipedia.org/w/api.php?action=parse&prop=text&redirects=1&page=Albert%20Einstein&format=json&formatversion=2 | 2026-11-29 |
+| `articles/da-paris.html` | Paris (Danish: indented disambiguation line, "Hovedartikel" notes) | https://da.wikipedia.org/wiki/Paris | https://da.wikipedia.org/w/api.php?action=parse&prop=text&redirects=1&page=Paris&format=json&formatversion=2 | 2026-11-29 |

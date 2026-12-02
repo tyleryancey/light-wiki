@@ -31,6 +31,8 @@ object MathLinear {
     /**
      * A one-line reading of [math] for screen readers and plain text: the
      * linear form, or for tables (which have none) their tokens in order.
+     * Empty when the formula has nothing to read; the caller names it in the
+     * page's language.
      */
     fun reading(math: Element): String {
         spans(math)?.joinToString("") { it.text }?.takeIf { it.isNotBlank() }?.let { return it }
@@ -47,7 +49,7 @@ object MathLinear {
             }
             for (c in el.elementChildren().reversed()) stack.addLast(c)
         }
-        return words.joinToString(" ").ifEmpty { "equation" }
+        return words.joinToString(" ")
     }
 
     // --- Context and output ------------------------------------------------
