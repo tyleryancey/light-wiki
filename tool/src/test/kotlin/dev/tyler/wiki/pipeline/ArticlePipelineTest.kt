@@ -115,6 +115,41 @@ class ArticlePipelineTest {
     }
 
     @Test
+    fun `utm tracking parameters are stripped from image srcs`() {
+        val out = process(
+            """<img src="//thumb.wikimedia.org/wikipedia/commons/thumb/a/a5/X.jpg/500px-X.jpg?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail">""",
+        )
+        assertEquals(
+            "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a5/X.jpg/500px-X.jpg",
+            elementsNamed(out, "img").single().attrs["src"],
+        )
+    }
+
+    @Test
+    fun `non-tracking query parameters survive the utm strip`() {
+        val out = process(
+            """<img src="https://maps.wikimedia.org/img/osm-intl,13,1,2,250x200.png?lang=en&amp;utm_source=x&amp;domain=en.wikipedia.org&amp;groups=_abc">""",
+        )
+        assertEquals(
+            "https://maps.wikimedia.org/img/osm-intl,13,1,2,250x200.png?lang=en&domain=en.wikipedia.org&groups=_abc",
+            elementsNamed(out, "img").single().attrs["src"],
+        )
+    }
+
+    @Test
+    fun `video posters and media sources are normalized like image srcs`() {
+        val out = process(
+            """<video poster="//thumb.wikimedia.org/p.jpg?utm_source=x"><source src="//upload.wikimedia.org/a.webm"></video>""" +
+                """<audio><source src="//upload.wikimedia.org/a.mp3?utm_campaign=y"></audio>""",
+        )
+        assertEquals("https://thumb.wikimedia.org/p.jpg", elementsNamed(out, "video").single().attrs["poster"])
+        assertEquals(
+            listOf("https://upload.wikimedia.org/a.webm", "https://upload.wikimedia.org/a.mp3"),
+            elementsNamed(out, "source").map { it.attrs["src"] },
+        )
+    }
+
+    @Test
     fun `absolute image srcs unchanged`() {
         val out = process("""<img src="https://example.com/x.png">""")
         assertEquals("https://example.com/x.png", elementsNamed(out, "img").single().attrs["src"])
@@ -190,18 +225,16 @@ class ArticlePipelineTest {
     }
 
     @Test
-    fun `drops galleries per resolution 4`() {
-        // New in v1 (03 §1 resolution 4): galleries are explicitly dropped.
+    fun `galleries survive the pipeline so they can extract as figures`() {
+        // Reverses v1's resolution 4 (round 1, item 5): a gallery is a stack of figures now.
         val out = process(
             """
-            <ul class="gallery mw-gallery-traditional"><li>GALLERY_ITEM</li></ul>
-            <div class="mw-gallery-packed">PACKED_GALLERY</div>
+            <ul class="gallery mw-gallery-packed"><li class="gallerybox">GALLERY_ITEM</li></ul>
             <p>BODY_TEXT</p>
             """.trimIndent(),
         )
         val text = flatText(out)
-        assertFalse("GALLERY_ITEM" in text)
-        assertFalse("PACKED_GALLERY" in text)
+        assertTrue("GALLERY_ITEM" in text)
         assertTrue("BODY_TEXT" in text)
     }
 
@@ -391,6 +424,62 @@ class ArticlePipelineTest {
         assertFalse("SUBSECTION_BODY" in text)
         assertTrue("Next" in text)
         assertTrue("NEXT_BODY" in text)
+    }
+
+    @Test
+    fun `not-to-be-confused hatnotes survive while other hatnotes drop`() {
+        val out = process(
+            """
+            <div class="hatnote">Not to be confused with <a href="/wiki/Y">Y</a>.</div>
+            <div class="hatnote">For other uses, see X.</div>
+            <p>BODY_TEXT</p>
+            """.trimIndent(),
+        )
+        val text = flatText(out)
+        assertTrue("Not to be confused with Y" in text, "orienting hatnote kept")
+        assertFalse("For other uses" in text, "navigating hatnote dropped")
+    }
+
+    @Test
+    fun `citation backlink carets are removed from kept notes`() {
+        val out = process(
+            """
+            <h2 id="Notes">Notes</h2>
+            <ol class="references"><li id="cite_note-1"><span class="mw-cite-backlink"><b><a href="#cite_ref-1">^</a></b></span> <span class="reference-text">A real note.</span></li></ol>
+            """.trimIndent(),
+        )
+        val text = flatText(out)
+        assertFalse("^" in text, "the backlink caret is citation chrome")
+        assertTrue("A real note." in text)
+    }
+
+    @Test
+    fun `coordinates print once, in the form the page shows`() {
+        val out = process(
+            """<p><span class="geo-inline"><span class="geo-default"><span class="geo-dms"><span class="latitude">37°49′11″N</span> <span class="longitude">122°28′43″W</span></span></span><span class="geo-multi-punct">&#xfeff; / &#xfeff;</span><span class="geo-nondefault"><span class="geo-dec">37.81972°N 122.47861°W</span></span></span></p>""",
+        )
+        val text = flatText(out)
+        assertTrue("37°49′11″N" in text)
+        assertFalse("37.81972" in text, "the hidden decimal copy must not print")
+        assertFalse("/" in text)
+    }
+
+    @Test
+    fun `composite notes-and-references headings drop`() {
+        for (id in listOf(
+            "Notes_and_references", "References_and_notes", "Notes_and_citations",
+            "Citations_and_notes", "Notes_and_sources", "Sources_and_notes",
+        )) {
+            val html = """
+                <h2 id="Body">Body</h2>
+                <p>Kept.</p>
+                <h2 id="$id">$id</h2>
+                <p>Dropped.</p>
+            """.trimIndent()
+            val text = flatText(process(html))
+            assertFalse("Dropped" in text, "$id is mostly citation apparatus and must drop")
+            assertTrue("Kept" in text, "$id must not take the body with it")
+        }
     }
 
     @Test

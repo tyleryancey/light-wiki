@@ -11,9 +11,7 @@ import os
 from pathlib import Path
 
 import pytest
-
 from lightbuilder.extract import ExtractionError, extract
-
 
 VALID_BUILD_GRADLE = """\
 plugins {
@@ -108,6 +106,23 @@ def test_apply_from_in_build_script_rejected(tmp_path: Path) -> None:
         extract(dev, dst)
 
 
+def test_audio_assets_copied(tmp_path: Path) -> None:
+    dev = _make_dev_repo(tmp_path / "dev")
+    assets = dev / "tool" / "src" / "main" / "assets" / "sounds"
+    assets.mkdir(parents=True)
+    (assets / "ding.wav").write_bytes(b"RIFF....WAVEfmt ")
+    (assets / "chime.mp3").write_bytes(b"ID3\x03\x00\x00\x00")
+    dst = tmp_path / "workspace" / "tool"
+    dst.mkdir(parents=True)
+
+    report = extract(dev, dst)
+
+    assert (dst / "src/main/assets/sounds/ding.wav").is_file()
+    assert (dst / "src/main/assets/sounds/chime.mp3").is_file()
+    assert "assets/sounds/ding.wav" in report.files_copied
+    assert "assets/sounds/chime.mp3" in report.files_copied
+
+
 def test_disallowed_source_extension_rejected(tmp_path: Path) -> None:
     dev = _make_dev_repo(tmp_path / "dev")
     bad = dev / "tool" / "src" / "main" / "kotlin" / "evil.groovy"
@@ -129,6 +144,14 @@ def test_meta_inf_directory_skipped(tmp_path: Path) -> None:
 
     report = extract(dev, dst)
     assert not any("META-INF" in f for f in report.files_copied)
+
+
+def test_source_stamp_marker_at_tool_root_rejected(tmp_path: Path) -> None:
+    dev = _make_dev_repo(tmp_path / "dev")
+    (dev / "tool" / "stamp-cert-sha256").write_text("forged\n")
+
+    with pytest.raises(ExtractionError, match="stamp-cert-sha256"):
+        extract(dev, tmp_path / "workspace" / "tool")
 
 
 def test_symlinked_file_rejected(tmp_path: Path) -> None:

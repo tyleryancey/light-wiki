@@ -57,16 +57,25 @@ class ArticleDocumentTest {
     // --- Headings ---
 
     @Test
-    fun `headings h2 to h4 extract with level, h5 drops`() {
-        val doc = extract("<h2>Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><p>x</p>")
+    fun `headings h2 to h6 extract with level`() {
+        val doc = extract("<h2>Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><h6>Six</h6><p>x</p>")
         val headings = doc.blocks.filterIsInstance<Block.Heading>()
-        assertEquals(listOf(2 to "Two", 3 to "Three", 4 to "Four"), headings.map { it.level to it.text })
+        assertEquals(
+            listOf(2 to "Two", 3 to "Three", 4 to "Four", 5 to "Five", 6 to "Six"),
+            headings.map { it.level to it.text },
+        )
     }
 
     @Test
     fun `wrapped mw-heading divs extract their heading`() {
         val doc = extract("""<div class="mw-heading mw-heading2"><h2 id="History">History</h2></div><p>body</p>""")
         assertEquals(Block.Heading(2, "History"), doc.blocks.first())
+    }
+
+    @Test
+    fun `wrapped level-five headings extract too`() {
+        val doc = extract("""<div class="mw-heading mw-heading5"><h5 id="Early">Early</h5></div><p>body</p>""")
+        assertEquals(Block.Heading(5, "Early"), doc.blocks.first())
     }
 
     // --- Lists ---
@@ -82,31 +91,30 @@ class ArticleDocumentTest {
     }
 
     @Test
-    fun `list nesting beyond two levels flattens into level two`() {
+    fun `lists nest to any depth`() {
         val doc = extract(
             """
             <ul>
               <li>top
                 <ul>
                   <li>second
-                    <ul><li>third-a</li><li>third-b</li></ul>
+                    <ul><li>third-a</li><li>third-b<ul><li>fourth</li></ul></li></ul>
                   </li>
                 </ul>
               </li>
             </ul>
             """.trimIndent(),
         )
-        val list = doc.blocks.single() as Block.ListBlock
-        val top = list.items.single()
+        val top = (doc.blocks.single() as Block.ListBlock).items.single()
         assertEquals("top", top.spans.single().text)
-        // Level 2 holds "second" plus the flattened third-level items.
-        assertEquals(listOf("second", "third-a", "third-b"), top.children.map { it.spans.single().text })
-        assertTrue(top.children.all { it.children.isEmpty() }, "no third level survives")
+        val second = top.children.single()
+        assertEquals("second", second.spans.single().text)
+        assertEquals(listOf("third-a", "third-b"), second.children.map { it.spans.single().text })
+        assertEquals(listOf("fourth"), second.children[1].children.map { it.spans.single().text })
     }
 
     @Test
-    fun `flattened nesting preserves document order across siblings`() {
-        // M3-review finding 1: sibling sub-runs must not reorder.
+    fun `nested lists keep document order across siblings`() {
         val doc = extract(
             """
             <ul><li>top<ul>
@@ -116,10 +124,17 @@ class ArticleDocumentTest {
             """.trimIndent(),
         )
         val top = (doc.blocks.single() as Block.ListBlock).items.single()
-        assertEquals(
-            listOf("A", "A1", "A2", "B", "B1"),
-            top.children.map { it.spans.single().text },
-        )
+        assertEquals(listOf("A", "B"), top.children.map { it.spans.single().text })
+        assertEquals(listOf("A1", "A2"), top.children[0].children.map { it.spans.single().text })
+        assertEquals(listOf("B1"), top.children[1].children.map { it.spans.single().text })
+    }
+
+    @Test
+    fun `a nested ordered list is marked ordered`() {
+        val doc = extract("<ul><li>steps<ol><li>first</li><li>second</li></ol></li><li>plain<ul><li>x</li></ul></li></ul>")
+        val (steps, plain) = (doc.blocks.single() as Block.ListBlock).items
+        assertTrue(steps.childrenOrdered, "children from an <ol> are numbered")
+        assertFalse(plain.childrenOrdered, "children from a <ul> are bulleted")
     }
 
     @Test
@@ -128,6 +143,33 @@ class ArticleDocumentTest {
         val doc = extract("<p>foo\n<b>\nbar</b></p>")
         val para = doc.blocks.single() as Block.Paragraph
         assertEquals(listOf(InlineSpan("foo "), InlineSpan("bar", bold = true)), para.spans)
+    }
+
+    // --- Super- and subscripts ---
+
+    @Test
+    fun `sup and sub keep their baseline in paragraphs`() {
+        val doc = extract("<p>E = mc<sup>2</sup> and H<sub>2</sub>O</p>")
+        val para = doc.blocks.single() as Block.Paragraph
+        assertEquals(
+            listOf(
+                InlineSpan("E = mc"),
+                InlineSpan("2", script = Script.SUPER),
+                InlineSpan(" and H"),
+                InlineSpan("2", script = Script.SUB),
+                InlineSpan("O"),
+            ),
+            para.spans,
+        )
+    }
+
+    @Test
+    fun `plain-text cells spell scripts with Unicode where they can`() {
+        val doc = extract(
+            "<table><tr><td>km<sup>2</sup></td><td>CO<sub>2</sub></td><td>1<sup>st</sup></td><td>e<sup>iπ</sup></td><td>10<sup>−3</sup></td></tr></table>",
+        )
+        val table = doc.blocks.single() as Block.Table
+        assertEquals(listOf("km²", "CO₂", "1st", "e^(iπ)", "10⁻³"), table.rows.single().map { it.text })
     }
 
     // --- Blockquote ---
@@ -240,10 +282,194 @@ class ArticleDocumentTest {
         assertEquals("Density", card.rows[0].label, "the ionization data row must not become a row")
     }
 
+    @Test
+    fun `infobox list values keep one line per item, horizontal lists a middle dot`() {
+        val doc = extract(
+            """
+            <table class="infobox"><tbody>
+              <tr><th>Spouses</th><td><div class="plainlist"><ul><li>Ann</li><li>Bea</li></ul></div></td></tr>
+              <tr><th>Genres</th><td><div class="hlist"><ul><li>Rock</li><li>Pop</li><li>Jazz</li></ul></div></td></tr>
+              <tr><th>Born</th><td>1 May 1900<br>Paris, France</td></tr>
+            </tbody></table>
+            """.trimIndent(),
+        )
+        val card = doc.blocks.filterIsInstance<Block.InfoboxCard>().single()
+        assertEquals(
+            listOf("Ann\nBea", "Rock · Pop · Jazz", "1 May 1900\nParis, France"),
+            card.rows.map { it.value },
+        )
+    }
+
+    @Test
+    fun `infobox keeps its title row, image, section headers and rows in order`() {
+        val doc = extract(
+            """
+            <table class="infobox"><tbody>
+              <tr><th class="infobox-above" colspan="2">Golden Gate Bridge</th></tr>
+              <tr><td class="infobox-image" colspan="2"><span><img src="https://upload.wikimedia.org/a.jpg" width="250" height="180"></span><div class="infobox-caption">The bridge at dusk</div></td></tr>
+              <tr><th class="infobox-header" colspan="2">Characteristics</th></tr>
+              <tr><th>Length</th><td>2,737 m</td></tr>
+              <tr><td colspan="2"><img src="https://upload.wikimedia.org/flag.png" width="23" height="15"></td></tr>
+            </tbody></table>
+            """.trimIndent(),
+        )
+        val card = doc.blocks.filterIsInstance<Block.InfoboxCard>().single()
+        assertEquals("Golden Gate Bridge", card.title)
+        assertEquals(
+            listOf(
+                InfoboxEntry.Media(Block.Figure("https://upload.wikimedia.org/a.jpg", 250, 180, "The bridge at dusk")),
+                InfoboxEntry.Header("Characteristics"),
+                InfoboxEntry.Row("Length", "2,737 m"),
+            ),
+            card.entries,
+            "the flag is too small to be a picture",
+        )
+    }
+
+    @Test
+    fun `a locator map keeps its pin position`() {
+        val doc = extract(
+            """
+            <table class="infobox"><tbody>
+              <tr><th>Country</th><td>France</td></tr>
+              <tr><td colspan="2"><div class="locmap"><div style="position:relative"><span><img src="https://upload.wikimedia.org/map.png" width="250" height="200"></span><div class="od" style="top:40%;left:25%"><span><img src="https://upload.wikimedia.org/pin.png" width="8" height="8"></span></div></div></div></td></tr>
+            </tbody></table>
+            """.trimIndent(),
+        )
+        val media = doc.blocks.filterIsInstance<Block.InfoboxCard>().single().entries.filterIsInstance<InfoboxEntry.Media>().single()
+        assertEquals("https://upload.wikimedia.org/map.png", media.figure.src, "the pin is not the picture")
+        assertEquals(Marker(0.25f, 0.4f), media.figure.marker)
+    }
+
+    @Test
+    fun `a Kartographer map in an infobox is a map figure`() {
+        val src = "https://maps.wikimedia.org/img/osm-intl,13,37.8,-122.4,250x250.png?lang=en&domain=en.wikipedia.org&groups=_abc"
+        val doc = extract(
+            """
+            <table class="infobox"><tbody>
+              <tr><th>Location</th><td>San Francisco</td></tr>
+              <tr><td class="infobox-full-data" colspan="2"><a class="mw-kartographer-map" href="/wiki/Special:Map"><img src="$src" width="250" height="250"></a><div class="infobox-caption">Interactive map of the Golden Gate</div></td></tr>
+            </tbody></table>
+            """.trimIndent(),
+        )
+        val figure = doc.figures.single()
+        assertEquals(FigureKind.MAP, figure.kind)
+        assertEquals("Map of the Golden Gate", figure.caption, "a still map is not interactive")
+        assertEquals(src, figure.src, "the map's own query parameters are not tracking and must survive")
+    }
+
+    @Test
+    fun `an infobox row whose value is only an image becomes a picture`() {
+        val doc = extract(
+            """
+            <table class="infobox"><tbody>
+              <tr><th>Born</th><td>1867</td></tr>
+              <tr><th>Signature</th><td><img src="https://upload.wikimedia.org/sig.png" width="128" height="40"></td></tr>
+            </tbody></table>
+            """.trimIndent(),
+        )
+        val card = doc.blocks.filterIsInstance<Block.InfoboxCard>().single()
+        assertEquals("https://upload.wikimedia.org/sig.png", card.entries.filterIsInstance<InfoboxEntry.Media>().single().figure.src)
+    }
+
+    // --- Hatnotes, galleries, media ---
+
+    @Test
+    fun `not-to-be-confused hatnotes survive as notes, other hatnotes drop`() {
+        val doc = extract(
+            """
+            <div role="note" class="hatnote navigation-not-searchable">Not to be confused with <a href="/wiki/Mercury_(planet)">Mercury (planet)</a>.</div>
+            <div role="note" class="hatnote navigation-not-searchable">Main article: <a href="/wiki/X">History of mercury</a></div>
+            <p>Body.</p>
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(Block.Hatnote(listOf(InlineSpan("Not to be confused with Mercury (planet)."))), Block.Paragraph(listOf(InlineSpan("Body.")))),
+            doc.blocks,
+        )
+    }
+
+    @Test
+    fun `a gallery becomes a vertical stack of figures with captions`() {
+        val doc = extract(
+            """
+            <ul class="gallery mw-gallery-traditional">
+              <li class="gallerybox" style="width: 155px"><div class="thumb" style="width: 150px;"><span typeof="mw:File"><a href="/wiki/File:G1.jpg"><img src="https://upload.wikimedia.org/g1.jpg" width="120" height="90"></a></span></div><div class="gallerytext">One</div></li>
+              <li class="gallerybox" style="width: 155px"><div class="thumb" style="width: 150px;"><span typeof="mw:File"><img src="https://upload.wikimedia.org/g2.jpg" width="120" height="80"></span></div><div class="gallerytext">Two</div></li>
+            </ul>
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                Block.Figure("https://upload.wikimedia.org/g1.jpg", 120, 90, "One"),
+                Block.Figure("https://upload.wikimedia.org/g2.jpg", 120, 80, "Two"),
+            ),
+            doc.blocks,
+        )
+    }
+
+    @Test
+    fun `audio prefers the mp3 transcode and keeps title, caption and duration`() {
+        val doc = extract(
+            """
+            <figure typeof="mw:File"><span><audio controls="" preload="none" data-mwtitle="Fur_Elise.ogg" data-durationhint="175.5">
+              <source src="https://upload.wikimedia.org/wikipedia/commons/x/Fur_Elise.ogg" type="audio/ogg; codecs=&quot;vorbis&quot;">
+              <source src="https://upload.wikimedia.org/wikipedia/commons/transcoded/x/Fur_Elise.ogg.mp3" type="audio/mpeg">
+            </audio></span><figcaption>Für Elise, performed on piano</figcaption></figure>
+            """.trimIndent(),
+        )
+        assertEquals(
+            Block.Audio(
+                src = "https://upload.wikimedia.org/wikipedia/commons/transcoded/x/Fur_Elise.ogg.mp3",
+                title = "Fur Elise",
+                caption = "Für Elise, performed on piano",
+                durationSeconds = 176,
+            ),
+            doc.blocks.single(),
+        )
+    }
+
+    @Test
+    fun `a video shows as its poster still`() {
+        val doc = extract(
+            """<figure typeof="mw:File/Thumb"><span><video poster="//upload.wikimedia.org/p.jpg?utm_source=x" width="220" height="124"><source src="https://upload.wikimedia.org/v.webm" type="video/webm"></video></span><figcaption>Launch</figcaption></figure>""",
+        )
+        assertEquals(
+            Block.Figure("https://upload.wikimedia.org/p.jpg", 220, 124, "Launch", FigureKind.VIDEO_STILL),
+            doc.blocks.single(),
+        )
+    }
+
+    @Test
+    fun `the figures list runs in reading order through infobox and body`() {
+        val doc = extract(
+            """
+            <div class="mw-parser-output">
+            <table class="infobox"><tbody><tr><td colspan="2"><img src="https://upload.wikimedia.org/lead.jpg" width="250" height="250"></td></tr><tr><th>A</th><td>b</td></tr></tbody></table>
+            <p>Lead.</p>
+            <figure><img src="https://upload.wikimedia.org/body.jpg" width="220" height="140"></figure>
+            </div>
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf("https://upload.wikimedia.org/lead.jpg", "https://upload.wikimedia.org/body.jpg"),
+            doc.figures.map { it.src },
+        )
+    }
+
+    @Test
+    fun `a term in a definition list is a bold line and its definition a paragraph`() {
+        val doc = extract("<dl><dt>Term</dt><dd>What it means.</dd></dl>")
+        assertEquals(
+            listOf(Block.Paragraph(listOf(InlineSpan("Term", bold = true))), Block.Paragraph(listOf(InlineSpan("What it means.")))),
+            doc.blocks,
+        )
+    }
+
     // --- Tables ---
 
     @Test
-    fun `plain table becomes simple table with headers and rows`() {
+    fun `a table keeps header cells, rows and source order`() {
         val doc = extract(
             """
             <table class="wikitable"><tbody>
@@ -253,128 +479,158 @@ class ArticleDocumentTest {
             </tbody></table>
             """.trimIndent(),
         )
-        val table = doc.blocks.single() as Block.SimpleTable
-        assertEquals(listOf("Name", "Value"), table.headers)
-        assertEquals(listOf(listOf("a", "1"), listOf("b", "2")), table.rows)
+        val table = doc.blocks.single() as Block.Table
+        assertEquals(
+            listOf(
+                listOf(TableCell("Name", header = true), TableCell("Value", header = true)),
+                listOf(TableCell("a"), TableCell("1")),
+                listOf(TableCell("b"), TableCell("2")),
+            ),
+            table.rows,
+        )
     }
 
     @Test
-    fun `table without header row has empty headers`() {
-        val doc = extract("<table><tbody><tr><td>x</td><td>y</td></tr></tbody></table>")
-        val table = doc.blocks.single() as Block.SimpleTable
-        assertEquals(emptyList(), table.headers)
-        assertEquals(listOf(listOf("x", "y")), table.rows)
-    }
-
-    // --- Math ---
-
-    @Test
-    fun `display math becomes a math image block`() {
+    fun `table cells keep their row and column spans`() {
         val doc = extract(
-            """
-            <dl><dd><span class="mwe-math-element"><img class="mwe-math-fallback-image-display" src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="E=mc^2"></span></dd></dl>
-            """.trimIndent(),
+            """<table><tr><th colspan="2">Head</th></tr><tr><td rowspan=" 2 ">a</td><td>1</td></tr><tr><td>2</td></tr><tr><td colspan="0">z</td></tr></table>""",
         )
-        assertEquals(Block.MathImage("https://wikimedia.org/api/rest_v1/media/math/render/svg/abc"), doc.blocks.single())
+        val table = doc.blocks.single() as Block.Table
+        assertEquals(
+            listOf(
+                listOf(TableCell("Head", header = true, colSpan = 2)),
+                listOf(TableCell("a", rowSpan = 2), TableCell("1")),
+                listOf(TableCell("2")),
+                listOf(TableCell("z")),
+            ),
+            table.rows,
+            "a zero or malformed span counts as one",
+        )
     }
 
     @Test
-    fun `inline math in a paragraph contributes its alt text`() {
+    fun `colored cells carry a gray shade, white and unstyled cells none`() {
         val doc = extract(
-            """<p>Where <span class="mwe-math-element"><img class="mwe-math-fallback-image-inline" src="https://w.org/m.svg" alt="x^2"></span> holds.</p>""",
+            """<table><tr><td style="background:#f88">red</td><td style="background-color: #ffffff">white</td><td bgcolor="#228B22">green</td><td>plain</td></tr></table>""",
         )
-        val para = doc.blocks.single() as Block.Paragraph
-        assertEquals("Where x^2 holds.", para.spans.joinToString("") { it.text })
+        val (red, white, green, plain) = (doc.blocks.single() as Block.Table).rows.single()
+        assertTrue(red.shade != null && red.shade!! in 0f..1f, "a colored cell is shaded")
+        assertNull(white.shade, "white is no color")
+        assertTrue(green.shade != null && green.shade!! > red.shade!!, "a darker color is a darker gray")
+        assertNull(plain.shade)
     }
 
     @Test
-    fun `a paragraph that is only a display equation becomes a MathImage`() {
-        val html = """
-            <div class="mw-parser-output">
-              <p><span class="mwe-math-element"><img class="mwe-math-fallback-image-display"
-                 src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="E = mc^2"></span></p>
-            </div>
-        """.trimIndent()
-        val doc = ArticleDocument.from(HtmlTree.parse(html))
-        assertTrue(doc.blocks.any { it is Block.MathImage }, "a solo display equation must become a MathImage")
-        assertFalse(
-            doc.blocks.filterIsInstance<Block.Paragraph>().any { p -> p.spans.any { "E = mc^2" in it.text } },
-            "its LaTeX must not also appear as body copy",
+    fun `hidden table rows drop and a caption is kept`() {
+        val doc = extract(
+            """<table><caption>Results</caption><tr><td>shown</td></tr><tr style="display:none"><td>hidden</td></tr></table>""",
         )
+        val table = doc.blocks.single() as Block.Table
+        assertEquals("Results", table.caption)
+        assertEquals(listOf(listOf(TableCell("shown"))), table.rows)
+    }
+
+    // --- Math (native MathML since 2026) ---
+
+    /** Consecutive runs on the same baseline form one group, whatever their italics. */
+    private fun markup(spans: List<InlineSpan>): String = buildString {
+        var open = Script.NONE
+        for (s in spans) {
+            if (s.script != open) {
+                if (open != Script.NONE) append("}")
+                when (s.script) {
+                    Script.SUPER -> append("^{")
+                    Script.SUB -> append("_{")
+                    Script.NONE -> Unit
+                }
+                open = s.script
+            }
+            append(s.text)
+        }
+        if (open != Script.NONE) append("}")
+    }
+
+    private val emc2 =
+        """<math class="mwe-math-element mwe-math-element-block" display="block"><semantics><mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">TEXSOURCE</annotation></semantics></math>"""
+
+    private val matrix =
+        """<math class="mwe-math-element mwe-math-element-block" display="block"><mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr></mtable><mo>)</mo></mrow></math>"""
+
+    private fun allText(doc: ArticleDocument): String = doc.blocks.joinToString("\n") { block ->
+        when (block) {
+            is Block.Paragraph -> block.spans.joinToString("") { it.text }
+            is Block.Equation -> block.spans.joinToString("") { it.text }
+            is Block.ListBlock -> block.items.flatMap { it.spans }.joinToString("") { it.text }
+            is Block.Blockquote -> block.spans.joinToString("") { it.text }
+            is Block.Table -> block.rows.flatten().joinToString(" ") { it.text }
+            is Block.Notice -> block.text
+            else -> ""
+        }
+    }
+
+    @Test
+    fun `display math in an indented line becomes an equation block`() {
+        val doc = extract("<dl><dd>$emc2</dd></dl>")
+        val eq = doc.blocks.single() as Block.Equation
+        assertEquals("E = mc^{2}", markup(eq.spans))
+    }
+
+    @Test
+    fun `a paragraph that is only a wrapped display equation becomes one equation`() {
+        val doc = extract("""<p><span class="mwe-math-element">$emc2</span></p>""")
+        assertTrue(doc.blocks.single() is Block.Equation)
     }
 
     @Test
     fun `a paragraph mixing prose and a display equation splits in document order`() {
-        val html = """
-            <div class="mw-parser-output">
-              <p>Before. <span class="mwe-math-element"><img class="mwe-math-fallback-image-display"
-                 src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="E = mc^2"></span> After.</p>
-            </div>
-        """.trimIndent()
-        val doc = ArticleDocument.from(HtmlTree.parse(html))
-        val kinds = doc.blocks.map { it::class.simpleName }
-        assertEquals(
-            listOf("Paragraph", "MathImage", "Paragraph"),
-            kinds,
-            "prose, equation, prose — in document order",
+        val doc = extract("<p>Before. $emc2 After.</p>")
+        assertEquals(listOf("Paragraph", "Equation", "Paragraph"), doc.blocks.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `an equation that cannot be drawn leaves a note saying so`() {
+        val doc = extract("<p>Consider</p><dl><dd>$matrix</dd></dl><p>next.</p>")
+        assertEquals(Block.Notice(Notices.EQUATION), doc.blocks[1])
+        assertEquals(3, doc.blocks.size)
+    }
+
+    @Test
+    fun `inline math linearizes inside the sentence`() {
+        val doc = extract(
+            """<p>Where <math class="mwe-math-element mwe-math-element-inline"><msup><mi>x</mi><mn>2</mn></msup></math> holds.</p>""",
         )
+        assertEquals("Where x^{2} holds.", markup((doc.blocks.single() as Block.Paragraph).spans))
     }
 
     @Test
-    fun `display math inside a list item drops rather than leaking LaTeX`() {
-        val html = """
-            <div class="mw-parser-output">
-              <ul><li>Item <span class="mwe-math-element"><img class="mwe-math-fallback-image-display"
-                 src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="x^2"></span></li></ul>
-            </div>
-        """.trimIndent()
-        val doc = ArticleDocument.from(HtmlTree.parse(html))
-        val text = doc.blocks.filterIsInstance<Block.ListBlock>()
-            .flatMap { it.items }.flatMap { it.spans }.joinToString("") { it.text }
-        assertFalse("x^2" in text, "display math in a list item must not leak as text")
+    fun `inline math that cannot be drawn becomes a muted bracketed note`() {
+        val inline = matrix.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
+        val doc = extract("<p>The matrix $inline is singular.</p>")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertEquals("The matrix [equation not shown] is singular.", spans.joinToString("") { it.text })
+        assertTrue(spans.single { it.text == Notices.INLINE_EQUATION }.muted)
     }
 
     @Test
-    fun `display math inside a blockquote drops rather than leaking LaTeX`() {
-        val html = """
-            <div class="mw-parser-output">
-              <blockquote>Item <span class="mwe-math-element"><img class="mwe-math-fallback-image-display"
-                 src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="x^2"></span></blockquote>
-            </div>
-        """.trimIndent()
-        val doc = ArticleDocument.from(HtmlTree.parse(html))
-        val text = doc.blocks.filterIsInstance<Block.Blockquote>().flatMap { it.spans }.joinToString("") { it.text }
-        assertFalse("x^2" in text, "display math in a blockquote must not leak as text")
+    fun `equation source never leaks, wherever the math sits`() {
+        val doc = extract(
+            """
+            <p>Prose $emc2 prose.</p>
+            <ul><li>Item $emc2</li></ul>
+            <blockquote>Quote $emc2</blockquote>
+            <table><tr><td>$emc2</td></tr></table>
+            """.trimIndent(),
+        )
+        assertFalse("TEXSOURCE" in allText(doc), "the TeX annotation must never reach the page")
+        assertTrue("E = mc2" in allText(doc), "the equation itself still reads, linearized")
     }
 
     @Test
-    fun `display math wrapped inside an inline element drops from a paragraph`() {
-        // Templates can emit the math span one wrapper deep, where the
-        // paragraph split loop (which walks only direct children) never sees it.
-        val html = """
-            <div class="mw-parser-output">
-              <p><span><span class="mwe-math-element"><img class="mwe-math-fallback-image-display"
-                 src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="x^2"></span></span> follows from the axiom.</p>
-            </div>
-        """.trimIndent()
-        val doc = ArticleDocument.from(HtmlTree.parse(html))
-        val text = doc.blocks.filterIsInstance<Block.Paragraph>()
-            .flatMap { it.spans }.joinToString("") { it.text }
-        assertFalse("x^2" in text, "display math wrapped one level deep must not leak as body text")
-        assertTrue("follows from the axiom" in text, "prose around the wrapped equation must survive")
-    }
-
-    @Test
-    fun `inline math still contributes its alt text`() {
-        val html = """
-            <div class="mw-parser-output">
-              <p>The value <span class="mwe-math-element"><img class="mwe-math-fallback-image-inline"
-                 src="https://wikimedia.org/api/rest_v1/media/math/render/svg/abc" alt="n"></span> is small.</p>
-            </div>
-        """.trimIndent()
-        val doc = ArticleDocument.from(HtmlTree.parse(html))
-        val text = doc.blocks.filterIsInstance<Block.Paragraph>().flatMap { it.spans }.joinToString("") { it.text }
-        assertTrue("n" in text, "inline math keeps contributing alt text — only DISPLAY math is promoted")
+    fun `numbered-equation tables yield the equation, not a table`() {
+        val doc = extract(
+            """<table class="numblk"><tr><td></td><td>$emc2</td><td class="nowrap"><b>(Eq.1)</b></td></tr></table>""",
+        )
+        assertTrue(doc.blocks.single() is Block.Equation)
     }
 
     // --- Unknowns & containers ---
@@ -409,12 +665,5 @@ class ArticleDocumentTest {
         val doc = extract("""<p>A<span style="Display : None">HIDDEN</span>B</p>""")
         val para = doc.blocks.single() as Block.Paragraph
         assertEquals("AB", para.spans.joinToString("") { it.text })
-    }
-
-    @Test
-    fun `sub and sup text is preserved as plain text`() {
-        val doc = extract("<p>E = mc<sup>2</sup> and H<sub>2</sub>O</p>")
-        val para = doc.blocks.single() as Block.Paragraph
-        assertEquals("E = mc2 and H2O", para.spans.joinToString("") { it.text })
     }
 }

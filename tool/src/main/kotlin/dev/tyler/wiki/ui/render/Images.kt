@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 /**
- * Article image loading: OkHttp fetch (two-host allowlist asserted) →
+ * Article image loading: OkHttp fetch (host allowlist asserted) →
  * BitmapFactory bounds-decode → inSampleSize downsample → ImageBitmap,
  * behind a bounded in-memory LRU. Failure returns null — the renderer drops
  * the whole figure (image + caption), never an orphan caption.
@@ -30,13 +30,34 @@ object Images {
     /** ~24 thumbnails ≈ a few MB downsampled; bounded and process-scoped. */
     private val cache = LruCache<String, ImageBitmap>(24)
 
+    /** The on-disk HTTP response cache: scrolling back up, or reopening an article, re-reads from here. */
+    private const val DISK_CACHE_BYTES = 16L * 1024 * 1024
+
+    @Volatile private var client: okhttp3.OkHttpClient = WikiHttp.client
+
+    /**
+     * Idempotent; called before any image load can run. The cache shares the
+     * shared client's allowlist interceptors (newBuilder keeps them). It holds
+     * HTTP responses only — never a page, a title, or a history.
+     */
+    @Synchronized
+    fun initDiskCache(filesDir: java.io.File) {
+        if (client.cache != null) return
+        client = WikiHttp.client.newBuilder()
+            .cache(okhttp3.Cache(java.io.File(filesDir, "image-http-cache"), DISK_CACHE_BYTES))
+            .build()
+    }
+
+    /** The decoded bitmap for [url] if it is already in memory — no network, no disk. */
+    fun cached(url: String): ImageBitmap? = cache.get(url)
+
     /** Fetch + decode [url], or null on any failure (drop-figure contract). */
     suspend fun load(url: String): ImageBitmap? {
         cache.get(url)?.let { return it }
         return withContext(Dispatchers.IO) {
             try {
                 WikiHosts.assertAllowed(url)
-                val bytes = WikiHttp.client.newCall(
+                val bytes = client.newCall(
                     Request.Builder().url(url).build(),
                 ).execute().use { response ->
                     if (!response.isSuccessful) {

@@ -59,20 +59,6 @@ class FixtureExtractionTest {
     }
 
     @Test
-    fun `fourier transform extracts math images`() {
-        val doc = extract("fourier-transform")
-        assertTrue(doc.blocks.any { it is Block.MathImage }, "math-heavy article yields MathImage blocks")
-    }
-
-    @Test
-    fun `population list extracts a simple table with many rows`() {
-        val doc = extract("list-countries-population-un")
-        val table = doc.blocks.filterIsInstance<Block.SimpleTable>().maxByOrNull { it.rows.size }
-            ?: fail("no table extracted")
-        assertTrue(table.rows.size > 100, "expected many rows, got ${table.rows.size}")
-    }
-
-    @Test
     fun `marie curie extracts an infobox card with rows`() {
         val doc = extract("marie-curie")
         val card = doc.blocks.filterIsInstance<Block.InfoboxCard>().firstOrNull()
@@ -93,48 +79,139 @@ class FixtureExtractionTest {
         assertTrue(doc.blocks.any { it is Block.Blockquote }, "speech article yields blockquotes")
     }
 
-    @Test
-    fun `no display equation leaks as raw LaTeX body copy`() {
-        // fourier-transform carries 128 display-math images, every one a
-        // direct child of a <p>, plus 2 table.numblk equation boxes whose
-        // math carries the inline class ("numblk" also appears as CSS
-        // selector text inside a <style> block the lexer raw-skips — those
-        // aren't real tables). v1 rendered every display equation as
-        // literal TeX in the prose.
-        val doc = extract("fourier-transform")
-        // Scoped to paragraphs that are ONLY raw alt text — that shape means
-        // a block-level math wrapper fell through extraction. A bare
-        // `"{\\displaystyle" in body` check cannot work here: inline-class
-        // math legitimately contributes alt text whose TeX source begins
-        // with \displaystyle (hundreds of instances in this fixture, e.g.
-        // alt="{\displaystyle f(x)}" on an img classed
-        // mwe-math-fallback-image-inline) — that's required behavior (see
-        // "inline math still contributes its alt text" above), not a leak.
-        val soloAltParagraphs = doc.blocks.filterIsInstance<Block.Paragraph>().filter { p ->
-            p.spans.joinToString("") { it.text }.trim()
-                .let { it.startsWith("{\\displaystyle") && it.endsWith("}") }
+    /** Consecutive runs on the same baseline form one group, whatever their italics. */
+    private fun markup(spans: List<InlineSpan>): String = buildString {
+        var open = Script.NONE
+        for (s in spans) {
+            if (s.script != open) {
+                if (open != Script.NONE) append("}")
+                when (s.script) {
+                    Script.SUPER -> append("^{")
+                    Script.SUB -> append("_{")
+                    Script.NONE -> Unit
+                }
+                open = s.script
+            }
+            append(s.text)
         }
-        assertEquals(emptyList(), soloAltParagraphs, "display math leaked as paragraph text")
-        assertTrue(
-            doc.blocks.count { it is Block.MathImage } > 50,
-            "the display equations must be extracted as MathImage blocks, not dropped",
-        )
+        if (open != Script.NONE) append("}")
+    }
+
+    private fun bodyText(doc: ArticleDocument): String = doc.blocks.joinToString("\n") { block ->
+        when (block) {
+            is Block.Paragraph -> block.spans.joinToString("") { it.text }
+            is Block.Equation -> block.spans.joinToString("") { it.text }
+            is Block.ListBlock -> block.items.flatMap { it.spans }.joinToString("") { it.text }
+            is Block.Blockquote -> block.spans.joinToString("") { it.text }
+            is Block.Table -> block.rows.flatten().joinToString(" ") { it.text }
+            is Block.InfoboxCard -> block.rows.joinToString(" ") { it.label + " " + it.value }
+            else -> ""
+        }
+    }
+
+    @Test
+    fun `fourier transform renders most display equations and notes the rest`() {
+        val doc = extract("fourier-transform")
+        val drawn = doc.blocks.count { it is Block.Equation }
+        val noted = doc.blocks.count { it == Block.Notice(Notices.EQUATION) }
+        assertTrue(drawn > 50, "display equations must become Equation blocks, got $drawn")
+        assertTrue(noted < drawn / 4, "only the rare matrix-style equation may fall back to a note ($noted of ${drawn + noted})")
+        assertFalse("displaystyle" in bodyText(doc), "no TeX source anywhere on the page")
+    }
+
+    @Test
+    fun `the quadratic formula article opens its first display equation correctly`() {
+        val doc = extract("quadratic-formula")
+        val first = doc.blocks.filterIsInstance<Block.Equation>().first()
+        assertEquals("x = (−b ± √(b^{2} − 4ac))/(2a),", markup(first.spans))
+    }
+
+    @Test
+    fun `population list extracts a table with many rows`() {
+        val doc = extract("list-countries-population-un")
+        val table = doc.blocks.filterIsInstance<Block.Table>().maxByOrNull { it.rows.size }
+            ?: fail("no table extracted")
+        assertTrue(table.rows.size > 100, "expected many rows, got ${table.rows.size}")
+    }
+
+    @Test
+    fun `presidents list keeps row spans and shades party colors`() {
+        val doc = extract("list-presidents-us")
+        val cells = doc.blocks.filterIsInstance<Block.Table>().flatMap { it.rows.flatten() }
+        assertTrue(cells.count { it.rowSpan > 1 } > 50, "terms span rows")
+        assertTrue(cells.count { it.shade != null } > 20, "party color cells become gray shades")
     }
 
     @Test
     fun `numblk equation boxes yield math and never become a table`() {
-        // fourier-transform's 2 real table.numblk elements: under v1 each
-        // produced a SimpleTable row [raw TeX alt, "", "Eq.1"] — the
-        // extractMathWithin branch must take them before extractSimpleTable
-        // ever sees them. Assert on the "Eq.N" chrome cell, not on
-        // "{\displaystyle" — 246 inline-class math spans legitimately live
-        // in <td>s elsewhere in this article and would false-positive.
         val doc = extract("fourier-transform")
-        val eqChromeCell = Regex("""Eq\.\d+""")
-        val leaked = doc.blocks.filterIsInstance<Block.SimpleTable>()
-            .flatMap { it.rows }.flatMap { it }
-            .filter { eqChromeCell.matches(it.trim()) }
+        val eqChromeCell = Regex("""\(?Eq\.\d+\)?""")
+        val leaked = doc.blocks.filterIsInstance<Block.Table>()
+            .flatMap { it.rows }.flatten()
+            .filter { eqChromeCell.matches(it.text.trim()) }
         assertEquals(emptyList(), leaked, "equation-box chrome must not survive as a table cell")
+    }
+
+    @Test
+    fun `fur elise offers its recordings as audio`() {
+        val doc = extract("fur-elise")
+        val audio = doc.blocks.filterIsInstance<Block.Audio>()
+        assertTrue(audio.isNotEmpty(), "the article's recordings must survive")
+        assertTrue(audio.all { it.src.startsWith("https://upload.wikimedia.org/") }, "every clip comes from Commons")
+    }
+
+    @Test
+    fun `golden gate bridge keeps its map, its video still and its galleries`() {
+        val doc = extract("golden-gate-bridge")
+        assertTrue(doc.figures.any { it.kind == FigureKind.MAP }, "the Kartographer map is a figure")
+        assertTrue(doc.figures.any { it.kind == FigureKind.VIDEO_STILL }, "videos show as stills")
+        val card = doc.blocks.filterIsInstance<Block.InfoboxCard>().first()
+        assertTrue(card.entries.any { it is InfoboxEntry.Media }, "the infobox photograph survives")
+        assertTrue(doc.figures.size > 10, "gallery images stack as figures, got ${doc.figures.size}")
+    }
+
+    @Test
+    fun `marie curie infobox lists keep one item per line`() {
+        val doc = extract("marie-curie")
+        val card = doc.blocks.filterIsInstance<Block.InfoboxCard>().first()
+        assertTrue(card.rows.any { '\n' in it.value }, "plainlist values break per item")
+        assertTrue(card.rows.none { "\n\n" in it.value || it.value.startsWith("\n") }, "no blank or leading lines")
+    }
+
+    @Test
+    fun `not-to-be-confused notes survive on the fixtures that carry them`() {
+        val doc = extract("vestmanna")
+        val notes = doc.blocks.filterIsInstance<Block.Hatnote>().map { n -> n.spans.joinToString("") { it.text } }
+        assertTrue(notes.any { it.startsWith("Not to be confused") }, "got $notes")
+    }
+
+    @Test
+    fun `benjamin tucker drops its citations-and-notes apparatus`() {
+        val doc = extract("benjamin-tucker")
+        val headings = doc.blocks.filterIsInstance<Block.Heading>().map { it.text }
+        assertFalse(headings.any { it.startsWith("Citations and notes") }, "got $headings")
+    }
+
+    @Test
+    fun `no fixture leaks a citation backlink caret`() {
+        val doc = extract("great-wave-kanagawa")
+        val listText = doc.blocks.filterIsInstance<Block.ListBlock>()
+            .flatMap { it.items }.joinToString("\n") { item -> item.spans.joinToString("") { it.text } }
+        assertFalse(listText.lines().any { it.trimStart().startsWith("^") }, "a note must not start with ^")
+    }
+
+    @Test
+    fun `every fixture extracts without leaking TeX`() {
+        val slugs = listOf(
+            "benjamin-tucker", "caffeine", "fourier-transform", "fur-elise", "gettysburg-address",
+            "golden-gate-bridge", "great-wave-kanagawa", "list-countries-population-un", "list-presidents-us",
+            "marie-curie", "mary-anning", "mercury-disambiguation", "mercury-element", "outline-of-chemistry",
+            "quadratic-formula", "vestmanna",
+        )
+        for (slug in slugs) {
+            val text = bodyText(extract(slug))
+            assertFalse("\\displaystyle" in text || "\\frac" in text, "$slug leaks TeX")
+        }
     }
 
     @Test
@@ -148,7 +225,7 @@ class FixtureExtractionTest {
         // The heading surviving is not enough on its own — pin the body under
         // it too, so a change that keeps the heading but drops the list (e.g.
         // an over-eager clutter class) still fails. The notes render as
-        // ol.references; the ^ backlink survives stripLinks as plain text.
+        // ol.references; the ^ backlink is clutter and drops.
         val notesIndex = doc.blocks.indexOfFirst { it is Block.Heading && it.text.startsWith("Explanatory notes") }
         val notesList = doc.blocks.drop(notesIndex + 1)
             .takeWhile { it !is Block.Heading }

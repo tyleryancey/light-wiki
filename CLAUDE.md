@@ -23,7 +23,7 @@ Verified 2026-07-28 against `light-sdk` @ `d2323e3` (this repo's vendored copy i
 9. **`android.graphics` is not scan-blocked**, and `BitmapFactory` is **used nowhere in `sdk/` or `examples/`** — the image path in this tool is a first for the platform. Treat as unproven until the M6 spike passes on the AVD.
 10. **Networking:** Ktor `3.4.2` (`gradle/libs.versions.toml:6`); `examples/weather/WeatherApi.kt:3–7` uses `ktor-client` with the **OkHttp engine** + content-negotiation — copy that stack.
 11. **Tests:** `kotlin.test` only; **message is the LAST argument** (`assertEquals(expected, actual, message)`) — reverse of the May donor repo's JUnit4. Every ported assertion gets its arguments re-ordered.
-12. **Toolchain:** JDK 17, minSdk 33, compile/target 36, Gradle 9 / AGP 8.12.3 / Kotlin 2.3.20; `:tool:clean` must be a **separate invocation** from build tasks; GitHub Packages creds are `gpr.user`/`gpr.key` in `local.properties` or `GH_PACKAGES_USER`/`GH_PACKAGES_TOKEN` env (README's names are wrong).
+12. **Toolchain:** JDK 17, minSdk 33, compile/target 36, Gradle 9 / AGP 8.12.3 / Kotlin 2.3.20; `:tool:clean` must be a **separate invocation** from build tasks. **Since the SDK 0.2.12 merge (2026-11-28) the keyboard resolves from JitPack (`com.github.lightphone:light-keyboard`) and no GitHub Packages credentials are needed** — before it, `main` failed with a 401 on `com.thelightphone.lp3keyboard`.
 13. **Physical-LP3 reality (ringtone-studio precedent, verified on TLP301 2026-07-25):** unvetted sideloads run fine for UI + input (the real LP3 keyboard worked); only token-gated server RPCs fail pre-vetting (`NoPermission`). Wiki calls no `LightServiceMethod` RPC at all — nothing here is gated on approval. AVD trap: fresh emulator defaults Settings → Allowed Tools to "Community Tools"; set **"All Tools"** once per AVD.
 
 ## lighttool.toml
@@ -48,7 +48,8 @@ serverPackage = "com.lightos"
 tool/src/main/kotlin/dev/tyler/wiki/
   ToolEntryPoint.kt                 @EntryPoint, empty hooks
   data/      WikiApi.kt             Ktor client (OkHttp engine), 3 endpoints (search / pageprops / parse),
-                                    kotlinx-serialization DTOs, UA "LightWiki/<version> (+repo URL)"
+                                    kotlinx-serialization DTOs, UA "LightWiki/<version> (+repo URL)",
+                                    WikiHosts (the four-host allowlist), WikiHttp (shared policy client)
              WikiRepository.kt      bounded LRUs (search 32 / disambig 64 / article-model 16), suspend facade
   parser/    HtmlLexer.kt           tokenizer: tags, attrs, text, named+numeric entities, void elements,
                                     raw-skip for script/style   ← pure JVM
@@ -57,14 +58,23 @@ tool/src/main/kotlin/dev/tyler/wiki/
              DisambigParser.kt      chooser extraction (port of May DisambiguationParser semantics)
              SnippetText.kt         search-snippet strip + ellipsis (port)
              ErrorMessages.kt       exception → calm copy (port)
-  model/     ArticleDocument.kt     List<Block>: Heading(2..4) · Paragraph(spans) · ListBlock · Blockquote ·
-                                    Figure(src,w,h,caption) · InfoboxCard(rows) · SimpleTable(headers,rows) ·
-                                    MathImage(src)   ← pure JVM, the renderer's entire input
-  ui/        SearchScreen/VM, DisambiguationScreen/VM, ArticleScreen/VM
-             render/BlockRenderer.kt   Block → Compose (LightText styles, AnnotatedString spans)
+  model/     Blocks.kt              the block vocabulary: Heading(2..6) · Paragraph(spans) · ListBlock(any depth) ·
+                                    Blockquote · Hatnote · Figure(src,w,h,caption,kind,marker) · Audio ·
+                                    InfoboxCard(entries) · Table(cells with spans + shade) · Equation · Notice
+                                    ← pure JVM, the renderer's entire input
+             ArticleDocument.kt     extraction: tree → blocks, plus `figures` (zoom order)
+             MathLinear.kt          MathML → one line with real scripts; null when it cannot be drawn
+             TableGrid.kt           span expansion, shared column widths, color → gray
+  ui/        SearchScreen/VM, DisambiguationScreen/VM, ArticleScreen/VM (+ contents overlay)
+             ZoomOverlay.kt / ZoomMath.kt   full-screen pictures: pager over `figures`, pinch/pan/double-tap
+             ScalePreference.kt     A/A size: read from disk once, then moved only by the reader
+             GlyphPainter.kt        "a"/"A" as painters, so the bar buttons keep their spoken labels
+             render/BlockRenderer.kt   Block → Compose (AnnotatedString spans incl. scripts, table Layout)
+             render/RenderPlan.kt      blocks → lazy items; contents jump arithmetic   ← pure JVM
+             render/ArticleAudio.kt    tap-to-play through the SDK player (attached; allowlist asserted)
              render/Images.kt          OkHttp fetch → BitmapFactory.decodeStream → ImageBitmap,
                                        saturation-0 ColorFilter (grayscale), bounded in-memory cache,
-                                       aspect-ratio placeholder, drop-figure-on-failure
+                                       16 MB disk HTTP cache, aspect-ratio placeholder, drop-figure-on-failure
 tool/src/test/kotlin/...              parser/, pipeline/, model/ tests — the pure-JVM gate (kotlin.test)
 tool/src/test/resources/fixtures/     captured API JSON + article HTML, attributed (CC BY-SA), scan-vetted
 ```
@@ -74,15 +84,15 @@ Two structural rules that govern every milestone:
 - **Pure-JVM gate:** `parser/`, `pipeline/`, `model/`, plus `SnippetText`/`ErrorMessages`, import nothing `android.*`/`androidx.*` and are fully green under `:tool:testDebugUnitTest` **before any screen exists**.
 - **Renderer seam survives:** `ArticleDocument → Compose` mapping lives in `ui/render/`; nothing above it knows about Compose.
 
-**Network contract:** base `https://en.wikipedia.org/w/api.php`, `formatversion=2`, GET only — (1) `action=query&list=search&srsearch=<q>&srlimit=20`; (2) `action=query&prop=pageprops&ppprop=disambiguation&redirects=1&titles=<t>`; (3) `action=parse&prop=text&redirects=1&page=<t>`. Plus image GETs to `upload.wikimedia.org` only. No other host, ever; `WikiHosts.assertAllowed` enforces the two-host allowlist at both client seams (`KtorWikiApi.get`, `Images.load`) in every build type — there is no `BuildConfig`/`DEBUG` guard anywhere in `tool/src/main`.
+**Network contract:** base `https://en.wikipedia.org/w/api.php`, `formatversion=2`, GET only — (1) `action=query&list=search&srsearch=<q>&srlimit=20`; (2) `action=query&prop=pageprops&ppprop=disambiguation&redirects=1&titles=<t>`; (3) `action=parse&prop=text&redirects=1&page=<t>`. Plus image and audio GETs to `upload.wikimedia.org`, `thumb.wikimedia.org` (article thumbnails since 2026) and `maps.wikimedia.org` (static map pictures). No other host, ever; `WikiHosts.assertAllowed` enforces that one exact four-host set (never a `*.wikimedia.org` pattern) at every client seam (`WikiHttp`'s interceptors for the API and images, `ArticleAudio.toggle` before a URL reaches the SDK player) in every build type — there is no `BuildConfig`/`DEBUG` guard anywhere in `tool/src/main`.
 
-**Storage:** DataStore (SDK context) for exactly one value: `textScalePercent: Int`. No Room, no files, nothing else persisted. All caches in-memory, bounded, process-scoped.
+**Storage:** DataStore (SDK context) for exactly one value: `textScalePercent: Int`. No Room, no saved pages. A 16 MB OkHttp cache of image responses lives under `filesDir/image-http-cache` (HTTP responses only — never a page, a title or a history). All other caches in-memory, bounded, process-scoped.
 
 ## Behavior
 
 1. **SearchScreen** (`@InitialScreen`) — `LightTopBar` "Wiki"; `LightTextField` (read-only display) opens `LightTextInputEditor` (full-screen, weather pattern). Submit → ≤20 result rows (title + snippet). States: idle (hint copy), loading, results, empty ("No articles found."), error+Retry.
 2. **DisambiguationScreen** — chooser list (title + description); tap → ArticleScreen. Bounded; the app's only navigation surface.
-3. **ArticleScreen** — `LightTopBar` ellipsized title; `LazyColumn` of rendered blocks; bottom bar small-A/large-A `LightBarButton`s (text scale 80–180 step 10, default 80 — Tyler amendment 2026-07-29, was 110 — persisted; no reload, no scroll jump). Back pops the article stack (chooser round-trips preserved), then Search.
+3. **ArticleScreen** — `LightTopBar` ellipsized title with a contents button (`LightIcons.LIST`) when the article has headings: a finite list of its own headings that jumps the reader there. `LazyColumn` of rendered blocks; tapping a picture opens it full screen (pinch, drag, double-tap; swipe to the article's next picture). Recordings play on tap and stop when the screen hides. Bottom bar small-a/large-A `LightBarButton.Icon`s drawn from glyphs (so screen readers hear "Smaller text"/"Larger text"; text scale 80–180 step 10, default 80 — Tyler amendment 2026-07-29, was 110 — persisted; no reload, no scroll jump, no one-frame bounce). Back pops the article stack (chooser round-trips preserved), then Search.
 
 Flow: Search → submit → if disambiguation → chooser → article; else article directly. Process death → Search (by design: no history, in-memory back stack).
 
@@ -104,11 +114,13 @@ Full task breakdown: `docs/04-implementation-plan.md`. Every milestone ends with
 
 ## Vetting defense (seed)
 
-Wiki is a single-purpose reference tool. **Not browser-adjacent:** 100% native Compose — no WebView, no JavaScript, no URL bar; every link is stripped to plain text before rendering, so the app cannot go where a page points. **Not a feed:** one finite article per deliberately typed search (≤20 results); no related/trending/random, no history, no notifications — nothing pulls anyone back. **Not commercial/social:** open-source (MIT), no accounts, no ads, no telemetry, nothing shared. **Permissions:** `["android.permission.INTERNET"]` only — the article fetch is the product. **Data:** Wikimedia hosts only (`en.wikipedia.org`, `upload.wikimedia.org`), at explicit user action; nothing stored beyond a text-size preference. Finite-by-rule: every list bounded, every fetch user-initiated, no state designed to be checked again. (README rendition is Tyler's to write — M8.)
+Wiki is a single-purpose reference tool. **Not browser-adjacent:** 100% native Compose — no WebView, no JavaScript, no URL bar; every link is stripped to plain text before rendering, so the app cannot go where a page points. **Not a feed:** one finite article per deliberately typed search (≤20 results); no related/trending/random, no history, no notifications — nothing pulls anyone back. **Not commercial/social:** open-source (MIT), no accounts, no ads, no telemetry, nothing shared. **Permissions:** `["android.permission.INTERNET"]` only — the article fetch is the product. **Nothing plays on its own:** a recording plays only on a tap and stops when the article leaves the screen; video shows as a still. **Data:** Wikimedia hosts only — one exact four-host allowlist (`en.wikipedia.org`, `upload.wikimedia.org`, `thumb.wikimedia.org`, `maps.wikimedia.org`), at explicit user action; nothing stored beyond a text-size preference and a 16 MB cache of image responses. Finite-by-rule: every list bounded, every fetch user-initiated, no state designed to be checked again. (README rendition is Tyler's to write — M8.)
 
 ## Sharp edges
 
-- Gradle needs GitHub Packages credentials as `GH_PACKAGES_USER`/`GH_PACKAGES_TOKEN` env vars, or `gpr.user`/`gpr.key` in `local.properties` — the SDK README's own property names for these are wrong.
+- Since SDK 0.2.12 (merged 2026-11-28) no GitHub Packages credentials are needed — the keyboard comes from JitPack. An older checkout of `main` fails with a 401 until it has the merge.
+- `LightBarButton.Text` drops its `contentDescription` (the `Text` branch of `LightBarButtonView` never plumbs it into semantics); `Icon`/`LightIcon` honor it. That is why the a/A buttons are glyph painters.
+- Wikipedia's markup moves under a frozen app: thumbnails moved to `thumb.wikimedia.org` (with `utm_*` params) and math went MathML-only in 2026, and both broke v1 silently. Recapture fixtures (`tool/scripts/harvest-fixtures.py`) before trusting the suite.
 - `serverPackage` must stay `com.lightos` in commits: Light's builder compiles the committed value, so an emulator value produces an APK that cannot bind to LightOS on real hardware. Flip it locally for AVD work, then restore with `git checkout -- tool/lighttool.toml` before committing.
 - `export JAVA_HOME=$(/usr/libexec/java_home -v 17)` before any `./gradlew`, every shell.
 - The plugin scan walks `tool/src/` including test `.kt` files; string literals are **not** exempt. Fixture *content* lives in `resources/` (not scanned — the walker filters `*.kt`), but any fixture snippet pasted into a `.kt` test must be vetted against `BLOCKED_CODE_PATTERNS` first.
@@ -128,6 +140,15 @@ Wiki is a single-purpose reference tool. **Not browser-adjacent:** 100% native C
 - Don't use Claude Design or its "Handoff to Claude Code" export (emits React, not Compose) — standing house rule.
 
 ## Implementation notes
+
+### v1 refresh (2026-11-28, branch `feature/v1-refresh`)
+
+- **SDK 0.2.12 merged** (`2a43a5b`): the keyboard moved to JitPack, so `main` builds without a token again; the upstream `uploadTool` task came with it.
+- **Two live regressions found on the LP3, root-caused with curl and logcat, fixed test-first against fixtures recaptured that day** (16 articles, 4 API envelopes): (1) every picture was refused — thumbnails moved to `thumb.wikimedia.org` (log: "host not on the two-host allowlist"); the allowlist is now four exact hosts and the pipeline strips `utm_*`; (2) math is native MathML with no image or TeX, so v1 showed nothing; `MathLinear` linearizes it (fractions, roots, scripts, accents) and anything it cannot draw (tables) becomes a note in place, display or inline. Fourier: 736 math elements, >650 drawn, only matrices fall back.
+- **Fixed:** superscripts/subscripts; infobox list separators (one line per item or `<br>`, " · " for horizontal lists); "Notes and references"-style headings; the stray "^" backlink; mid-sentence snippets now start with "…"; the A/A one-frame bounce (the view model no longer collects DataStore; `ScalePreference` reads once, writes serialized with the newest value); spoken a/A labels.
+- **Round 1 landed in v1:** Not-to-be-confused notes, galleries as a vertical stack, aligned tables with spans and gray shading (empty picture columns collapse), table of contents, tap-to-zoom with swipe, 16 MB disk cache, h5/h6, any-depth lists. **Media (Tyler's picks):** tap-to-play audio through the SDK player, static maps (`maps.wikimedia.org`, OSM credit, locator pins), video as a still.
+- **Phone pass on TLP301:** search → results (leading "…") → chooser → article; pictures, infobox photo/headers/list lines, Kartographer map with credit, galleries, video still, audio play/pause/release-on-back (verified in `dumpsys audio`), table grid with shading and spans, equations, contents jump, zoom swipe; airplane-mode error and RETRY recovery; force-close lands on Search with the A/A size kept; 47 responses in the disk cache. Pinch and double-tap could not be driven over adb and were not exercised on the device. 18 screenshots in `tool/screenshots/` (01–10 retaken, 11–18 new).
+- Suite: 229 tests, green.
 
 ### Post-M7 amendments (2026-07-29, Tyler)
 

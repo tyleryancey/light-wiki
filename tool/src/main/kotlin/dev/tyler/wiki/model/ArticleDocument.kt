@@ -4,41 +4,24 @@ import dev.tyler.wiki.parser.HtmlNode
 import dev.tyler.wiki.parser.HtmlNode.Element
 import dev.tyler.wiki.parser.HtmlNode.TextNode
 import dev.tyler.wiki.parser.HtmlNodes
-
-/** A run of text with inline styling. The only inline styles v1 renders. */
-data class InlineSpan(
-    val text: String,
-    val bold: Boolean = false,
-    val italic: Boolean = false,
-)
-
-/** List item: its own text spans plus one level of children (v1 flattens deeper nesting into level 2). */
-data class ListItem(
-    val spans: List<InlineSpan>,
-    val children: List<ListItem> = emptyList(),
-)
-
-/** One label/value line of an infobox card. */
-data class InfoboxRow(val label: String, val value: String)
-
-/**
- * The renderer's entire input vocabulary. Anything the extractor does not
- * recognize is dropped silently — this is a link-stripped reader, not an
- * archival browser.
- */
-sealed interface Block {
-    data class Heading(val level: Int, val text: String) : Block
-    data class Paragraph(val spans: List<InlineSpan>) : Block
-    data class ListBlock(val ordered: Boolean, val items: List<ListItem>) : Block
-    data class Blockquote(val spans: List<InlineSpan>) : Block
-    data class Figure(val src: String, val width: Int?, val height: Int?, val caption: String?) : Block
-    data class InfoboxCard(val title: String?, val rows: List<InfoboxRow>) : Block
-    data class SimpleTable(val headers: List<String>, val rows: List<List<String>>) : Block
-    data class MathImage(val src: String) : Block
-}
+import kotlin.math.roundToInt
 
 /** The parsed, pipeline-cleaned article as an ordered list of blocks. */
 data class ArticleDocument(val blocks: List<Block>) {
+
+    /**
+     * Every figure in reading order, infobox images included — the order the
+     * zoom view swipes through. Video stills count (their poster is an image).
+     */
+    val figures: List<Block.Figure> by lazy {
+        blocks.flatMap { block ->
+            when (block) {
+                is Block.Figure -> listOf(block)
+                is Block.InfoboxCard -> block.entries.mapNotNull { (it as? InfoboxEntry.Media)?.figure }
+                else -> emptyList()
+            }
+        }
+    }
 
     companion object {
 
@@ -47,8 +30,21 @@ data class ArticleDocument(val blocks: List<Block>) {
             "div", "section", "center", "main", "article", "dl", "dd",
         )
 
+        /** Inline-level elements: at block level they gather into a paragraph run. */
+        private val INLINE_ELEMENTS = setOf(
+            "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i",
+            "ins", "kbd", "mark", "math", "q", "s", "samp", "small", "span", "strong", "sub", "sup",
+            "time", "tt", "u", "var", "br", "wbr", "img",
+        )
+
         /** Depth cap for container recursion (real articles nest ~30 levels). */
         private const val MAX_DEPTH = 64
+
+        /** Line break inside label/value text — survives whitespace collapsing, becomes `\n`. */
+        private val LINE = Char(0x2028)
+
+        /** Smallest image (px) an infobox row may show; smaller ones are flags and icons. */
+        private const val MIN_MEDIA_PX = 60
 
         fun from(root: Element): ArticleDocument {
             val container = HtmlNodes.contentRoot(root)
@@ -59,8 +55,22 @@ data class ArticleDocument(val blocks: List<Block>) {
 
         private fun extractBlocks(nodes: List<HtmlNode>, out: MutableList<Block>, depth: Int) {
             if (depth > MAX_DEPTH) return
+            val run = ArrayList<HtmlNode>()
+            fun flushRun() {
+                if (run.isNotEmpty()) extractInlineRun(run, out)
+                run.clear()
+            }
             for (node in nodes) {
-                val el = node as? Element ?: continue
+                if (node is TextNode) {
+                    run.add(node)
+                    continue
+                }
+                val el = node as Element
+                if (el.name in INLINE_ELEMENTS && !HtmlNodes.isHeadingShape(el)) {
+                    run.add(el)
+                    continue
+                }
+                flushRun()
                 when {
                     HtmlNodes.isHeadingShape(el) -> {
                         val h = HtmlNodes.headingOf(el)
@@ -69,168 +79,338 @@ data class ArticleDocument(val blocks: List<Block>) {
                             if (text.isNotEmpty()) out.add(Block.Heading(h.name[1].digitToInt(), text))
                         }
                     }
-                    el.name == "p" -> extractParagraph(el, out)
+                    el.name == "p" -> extractInlineRun(el.children, out)
+                    el.name == "ul" && "gallery" in el.classes -> extractGallery(el, out)
                     el.name == "ul" || el.name == "ol" -> {
-                        val items = listItems(el, level = 1)
+                        val items = listItems(el, 0)
                         if (items.isNotEmpty()) out.add(Block.ListBlock(el.name == "ol", items))
                     }
                     el.name == "blockquote" -> {
-                        val spans = inlineSpans(el, dropDisplayMath = true)
+                        val spans = inlineSpans(el.children)
                         if (spans.isNotEmpty()) out.add(Block.Blockquote(spans))
                     }
-                    el.name == "figure" -> extractFigure(el)?.let(out::add)
-                    // Numbered-equation tables (the equation-box idiom) hold
-                    // one display equation plus "(Eq.N)" chrome — the math
-                    // comes out, the table does not. Must precede the
-                    // generic table branch so these never reach
-                    // extractSimpleTable.
+                    el.name == "figure" -> extractFigure(el, out)
+                    el.name == "audio" -> extractAudio(el, caption = null)?.let(out::add)
+                    // Numbered-equation tables hold one display equation plus
+                    // "(Eq.N)" chrome — the math comes out, the table does not.
                     el.name == "table" && "numblk" in el.classes -> extractMathWithin(el, out)
                     el.name == "table" && "infobox" in el.classes -> extractInfobox(el)?.let(out::add)
-                    el.name == "table" -> extractSimpleTable(el)?.let(out::add)
-                    el.name == "span" && "mwe-math-element" in el.classes -> {
-                        extractMath(el)?.let(out::add)
+                    el.name == "table" -> extractTable(el)?.let(out::add)
+                    el.name == "div" && "hatnote" in el.classes -> {
+                        val spans = inlineSpans(el.children)
+                        if (spans.isNotEmpty()) out.add(Block.Hatnote(spans))
+                    }
+                    el.name == "dt" -> {
+                        val spans = inlineSpans(el.children).map { it.copy(bold = true) }
+                        if (spans.isNotEmpty()) out.add(Block.Paragraph(spans))
                     }
                     el.name in TRANSPARENT_CONTAINERS -> extractBlocks(el.children, out, depth + 1)
                     // else: unknown block — dropped silently.
                 }
             }
+            flushRun()
+        }
+
+        // --- Paragraph runs and display math ---
+
+        /**
+         * A run of inline content (a `<p>`'s children, or text and inline
+         * elements sitting directly in a container such as `<dd>`). Display
+         * equations split it: prose segments become Paragraphs and each
+         * equation an Equation block (or a Notice when it cannot be drawn),
+         * in document order.
+         */
+        private fun extractInlineRun(nodes: List<HtmlNode>, out: MutableList<Block>) {
+            val segment = ArrayList<HtmlNode>()
+            fun flush() {
+                if (segment.isEmpty()) return
+                val spans = inlineSpans(segment)
+                if (spans.isNotEmpty()) out.add(Block.Paragraph(spans))
+                segment.clear()
+            }
+            for (child in nodes) {
+                val display = displayMathIn(child)
+                if (display != null) {
+                    flush()
+                    out.add(equationBlock(display))
+                } else {
+                    segment.add(child)
+                }
+            }
+            flush()
+        }
+
+        /** [node] itself when it is a display `<math>`, or the display `<math>` a bare wrapper span holds. */
+        private fun displayMathIn(node: HtmlNode): Element? {
+            var el = node as? Element ?: return null
+            var hops = 0
+            while (el.name == "span" && hops++ < 8) {
+                val kids = el.children.filter { it !is TextNode || it.text.isNotBlank() }
+                el = kids.singleOrNull() as? Element ?: return null
+            }
+            return el.takeIf { it.name == "math" && MathLinear.isDisplay(it) }
+        }
+
+        private fun equationBlock(math: Element): Block =
+            MathLinear.spans(math)?.let { Block.Equation(it) } ?: Block.Notice(Notices.EQUATION)
+
+        /** Every `<math>` under [root] (document order, iterative) as an equation block. */
+        private fun extractMathWithin(root: Element, out: MutableList<Block>) {
+            val stack = ArrayDeque<HtmlNode>()
+            for (i in root.children.indices.reversed()) stack.addLast(root.children[i])
+            while (stack.isNotEmpty()) {
+                val n = stack.removeLast()
+                if (n !is Element) continue
+                if (n.name == "math") {
+                    out.add(equationBlock(n))
+                    continue // never descend into an equation
+                }
+                for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
+            }
         }
 
         // --- Lists ---
 
-        private fun listItems(list: Element, level: Int): List<ListItem> {
+        /** Items of [list]; nested lists keep their own depth (bounded by MAX_DEPTH). */
+        private fun listItems(list: Element, depth: Int): List<ListItem> {
             val items = ArrayList<ListItem>()
             for (child in list.children) {
                 if (child !is Element || child.name != "li") continue
-                val spans = inlineSpans(child, excludeNestedLists = true, dropDisplayMath = true)
-                val children = if (level == 1) {
-                    // Level 2 collects the li's nested lists; anything deeper
-                    // flattens into the same level-2 run.
-                    val nested = ArrayList<ListItem>()
-                    collectNestedItems(child, nested)
-                    nested
-                } else {
-                    emptyList()
+                val spans = inlineSpans(child.children, excludeNestedLists = true)
+                var childrenOrdered = false
+                val children = ArrayList<ListItem>()
+                if (depth < MAX_DEPTH) {
+                    for (nested in nestedLists(child)) {
+                        childrenOrdered = nested.name == "ol"
+                        children.addAll(listItems(nested, depth + 1))
+                    }
                 }
                 if (spans.isNotEmpty() || children.isNotEmpty()) {
-                    items.add(ListItem(spans, children))
+                    items.add(ListItem(spans, children, childrenOrdered))
                 }
             }
             return items
         }
 
-        /**
-         * Flattens every list nested under [li] (any depth) into one level of
-         * items, in document order: each item's own descendants are emitted
-         * immediately after it, before its next sibling (M3 review finding 1).
-         * Recursion is bounded by MAX_DEPTH.
-         */
-        private fun collectNestedItems(li: Element, out: MutableList<ListItem>, depth: Int = 0) {
-            if (depth > MAX_DEPTH) return
-            for (child in li.children) {
-                if (child !is Element) continue
-                if (child.name == "ul" || child.name == "ol") {
-                    for (grand in child.children) {
-                        if (grand is Element && grand.name == "li") {
-                            val spans = inlineSpans(grand, excludeNestedLists = true, dropDisplayMath = true)
-                            if (spans.isNotEmpty()) out.add(ListItem(spans))
-                            collectNestedItems(grand, out, depth + 1)
-                        }
-                    }
-                } else {
-                    collectNestedItems(child, out, depth + 1)
+        /** Lists nested under [li], found through wrapper elements but not inside other lists or galleries. */
+        private fun nestedLists(li: Element): List<Element> {
+            val found = ArrayList<Element>()
+            val stack = ArrayDeque<HtmlNode>()
+            for (i in li.children.indices.reversed()) stack.addLast(li.children[i])
+            var steps = 0
+            while (stack.isNotEmpty() && steps++ < 10_000) {
+                val n = stack.removeLast() as? Element ?: continue
+                if (n.name == "ul" || n.name == "ol") {
+                    if ("gallery" !in n.classes) found.add(n)
+                    continue
                 }
+                for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
             }
+            return found
         }
 
-        // --- Figures, infobox, tables, math ---
+        // --- Figures, galleries, audio ---
 
-        private fun extractFigure(figure: Element): Block.Figure? {
-            val img = HtmlNodes.findFirst(figure) { it.name == "img" } ?: return null
+        private fun extractFigure(figure: Element, out: MutableList<Block>) {
+            val caption = HtmlNodes.findFirst(figure) { it.name == "figcaption" }
+                ?.let { inlineText(it).takeIf(String::isNotEmpty) }
+            HtmlNodes.findFirst(figure) { it.name == "audio" }?.let { audio ->
+                extractAudio(audio, caption)?.let(out::add)
+                return
+            }
+            mediaFigure(figure, caption)?.let(out::add)
+        }
+
+        /** The image (or video still, or map) inside [root] as a Figure, or null. */
+        private fun mediaFigure(root: Element, caption: String?): Block.Figure? {
+            HtmlNodes.findFirst(root) { it.name == "video" }?.let { video ->
+                val poster = video.attrs["poster"]?.takeIf { it.isNotBlank() } ?: return null
+                return Block.Figure(
+                    src = poster,
+                    width = video.attrs["width"]?.toIntOrNull(),
+                    height = video.attrs["height"]?.toIntOrNull(),
+                    caption = caption,
+                    kind = FigureKind.VIDEO_STILL,
+                )
+            }
+            val img = HtmlNodes.findFirst(root) { it.name == "img" } ?: return null
+            return figureOf(img, caption)
+        }
+
+        private fun figureOf(img: Element, caption: String?, marker: Marker? = null): Block.Figure? {
             val src = img.attrs["src"]?.takeIf { it.isNotBlank() } ?: return null
-            val caption = figure.children.firstOrNull {
-                it is Element && it.name == "figcaption"
-            }?.let { inlineText(it as Element).takeIf(String::isNotEmpty) }
             return Block.Figure(
                 src = src,
                 width = img.attrs["width"]?.toIntOrNull(),
                 height = img.attrs["height"]?.toIntOrNull(),
                 caption = caption,
+                kind = if (isMapSrc(src)) FigureKind.MAP else FigureKind.IMAGE,
+                marker = marker,
             )
         }
 
+        private fun isMapSrc(src: String): Boolean = src.startsWith("https://maps.wikimedia.org/")
+
+        /** One figure per gallery box, in order — a gallery is a vertical stack, never a carousel. */
+        private fun extractGallery(gallery: Element, out: MutableList<Block>) {
+            for (child in gallery.children) {
+                if (child !is Element || child.name != "li" || "gallerybox" !in child.classes) continue
+                val thumb = HtmlNodes.findFirst(child) { "thumb" in it.classes } ?: continue
+                val caption = HtmlNodes.findFirst(child) { "gallerytext" in it.classes }
+                    ?.let { inlineText(it).takeIf(String::isNotEmpty) }
+                mediaFigure(thumb, caption)?.let(out::add)
+            }
+        }
+
+        /**
+         * A Commons audio element: prefers the MP3 transcode, then Ogg, then
+         * whatever source comes first. The title is the file name without its
+         * extension.
+         */
+        private fun extractAudio(audio: Element, caption: String?): Block.Audio? {
+            val sources = audio.children.filterIsInstance<Element>()
+                .filter { it.name == "source" }
+                .mapNotNull { s -> s.attrs["src"]?.takeIf { it.isNotBlank() }?.let { it to (s.attrs["type"] ?: "") } }
+            val src = sources.firstOrNull { (url, type) -> type.startsWith("audio/mpeg") || url.endsWith(".mp3") }?.first
+                ?: sources.firstOrNull { (url, type) ->
+                    type.startsWith("audio/ogg") || url.endsWith(".ogg") || url.endsWith(".oga")
+                }?.first
+                ?: sources.firstOrNull()?.first
+                ?: audio.attrs["src"]?.takeIf { it.startsWith("https://") }
+                ?: return null
+            val title = audio.attrs["data-mwtitle"]
+                ?.replace('_', ' ')
+                ?.substringBeforeLast('.')
+                ?.takeIf { it.isNotBlank() }
+                ?: "Audio"
+            val duration = audio.attrs["data-durationhint"]?.toDoubleOrNull()?.roundToInt()
+            return Block.Audio(src, title, caption, duration)
+        }
+
+        // --- Infobox ---
+
         private fun extractInfobox(table: Element): Block.InfoboxCard? {
-            val title = HtmlNodes.findFirst(table) { it.name == "caption" }
+            var title = HtmlNodes.findFirst(table) { it.name == "caption" }
                 ?.let { inlineText(it).takeIf(String::isNotEmpty) }
-            val trs = tableRows(table)
+            val trs = tableRows(table).filterNot(::isHidden)
 
-            // enwiki spelling (and most wikis): <th scope="row"> label,
-            // <td> value. Tried first, over the WHOLE table.
-            val headerRows = extractHeaderLabelRows(trs)
-
-            // Some wikis (e.g. de's Chemiebox) spell the identical
-            // label/value row shape with two plain <td>s instead of
-            // <th>+<td> -- a row is still exactly one label and one value
-            // either way. But this is a fallback for tables that have NO
-            // <th> labels at all, not a supplement to tables that do: a
-            // table that uses <th> for its labels is telling you where its
-            // labels are, and a two-cell row inside such a table is
-            // something else -- a data row, e.g. fr-mercure-chimie's
-            // ionization-energy rows ("1re : 10 437,5 eV" / "2e : 18 756,8
-            // eV", neither cell a label) -- that must not be reinterpreted.
-            // Scoped per table, not per row: only used when [headerRows]
-            // is empty for the table as a whole.
-            val rows = headerRows.ifEmpty { extractTwoTdRows(trs) }
-
-            if (rows.isEmpty()) return null
-            return Block.InfoboxCard(title, rows)
-        }
-
-        private fun extractHeaderLabelRows(trs: List<Element>): List<InfoboxRow> {
-            val rows = ArrayList<InfoboxRow>()
+            // enwiki spelling: <th scope="row"> label, <td> value. Some wikis
+            // (de's Chemiebox) spell the same pair as two plain <td>s — a
+            // fallback only for tables with NO <th> labels at all, scoped per
+            // table: a two-cell row inside a table that uses <th> labels is a
+            // data row (fr-mercure-chimie's ionization energies) and must not
+            // be reinterpreted.
+            val hasHeaderLabels = trs.any { headerLabelPair(it) != null }
+            val entries = ArrayList<InfoboxEntry>()
             for (tr in trs) {
-                val th = tr.children.firstOrNull { it is Element && it.name == "th" } as Element?
-                val td = tr.children.firstOrNull { it is Element && it.name == "td" } as Element?
-                if (th != null && td != null) {
-                    val label = inlineText(th)
-                    val value = inlineText(td)
-                    if (label.isNotEmpty() && value.isNotEmpty()) rows.add(InfoboxRow(label, value))
+                val pair = if (hasHeaderLabels) headerLabelPair(tr) else twoTdPair(tr)
+                if (pair != null) {
+                    val label = inlineText(pair.first)
+                    val value = inlineText(pair.second, breaks = true)
+                    if (label.isNotEmpty() && value.isNotEmpty()) {
+                        entries.add(InfoboxEntry.Row(label, value))
+                        continue
+                    }
+                    // An empty value may still be an image (a signature, a seal).
                 }
+                val media = infoboxMedia(tr)
+                if (media != null) {
+                    entries.add(InfoboxEntry.Media(media))
+                    continue
+                }
+                val cells = tr.children.filterIsInstance<Element>().filter { it.name == "th" || it.name == "td" }
+                val single = cells.singleOrNull() ?: continue
+                if (single.name != "th") continue
+                val text = inlineText(single, breaks = true)
+                if (text.isEmpty()) continue
+                if ("infobox-above" in single.classes && title == null) title = text
+                else entries.add(InfoboxEntry.Header(text))
             }
-            return rows
+            if (entries.none { it is InfoboxEntry.Row || it is InfoboxEntry.Media }) return null
+            return Block.InfoboxCard(title, entries)
         }
 
-        /** Only fire on EXACTLY two `<td>` children: a third cell makes it a data row, not a label/value pair. */
-        private fun extractTwoTdRows(trs: List<Element>): List<InfoboxRow> {
-            val rows = ArrayList<InfoboxRow>()
-            for (tr in trs) {
-                val tds = tr.children.filterIsInstance<Element>().filter { it.name == "td" }
-                if (tds.size != 2) continue
-                val label = inlineText(tds[0])
-                val value = inlineText(tds[1])
-                if (label.isNotEmpty() && value.isNotEmpty()) rows.add(InfoboxRow(label, value))
-            }
-            return rows
+        private fun headerLabelPair(tr: Element): Pair<Element, Element>? {
+            val th = tr.children.firstOrNull { it is Element && it.name == "th" } as Element? ?: return null
+            val td = tr.children.firstOrNull { it is Element && it.name == "td" } as Element? ?: return null
+            return th to td
         }
 
-        private fun extractSimpleTable(table: Element): Block.SimpleTable? {
-            val trs = tableRows(table)
-            if (trs.isEmpty()) return null
-            var headers = emptyList<String>()
-            var dataStart = 0
-            val firstCells = trs[0].children.filterIsInstance<Element>().filter { it.name == "th" || it.name == "td" }
-            if (firstCells.isNotEmpty() && firstCells.all { it.name == "th" }) {
-                headers = firstCells.map { inlineText(it) }
-                dataStart = 1
+        /** Only fires on EXACTLY two `<td>` children: a third cell makes it a data row. */
+        private fun twoTdPair(tr: Element): Pair<Element, Element>? {
+            val tds = tr.children.filterIsInstance<Element>().filter { it.name == "td" }
+            return if (tds.size == 2) tds[0] to tds[1] else null
+        }
+
+        /**
+         * An infobox row that is an image: the largest image in it (flags and
+         * icons are too small to count), its `.infobox-caption`, and — for a
+         * locator map — the pin's position from the `.od` overlay's style.
+         */
+        private fun infoboxMedia(tr: Element): Block.Figure? {
+            var best: Element? = null
+            var bestWidth = -1
+            val stack = ArrayDeque<HtmlNode>()
+            for (i in tr.children.indices.reversed()) stack.addLast(tr.children[i])
+            var steps = 0
+            while (stack.isNotEmpty() && steps++ < 5_000) {
+                val n = stack.removeLast() as? Element ?: continue
+                if (n.name == "img") {
+                    val src = n.attrs["src"].orEmpty()
+                    val width = n.attrs["width"]?.toIntOrNull() ?: 0
+                    if ((width >= MIN_MEDIA_PX || isMapSrc(src)) && width > bestWidth) {
+                        best = n
+                        bestWidth = width
+                    }
+                    continue
+                }
+                for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
             }
-            val rows = trs.drop(dataStart).map { tr ->
+            val img = best ?: return null
+            val caption = HtmlNodes.findFirst(tr) { "infobox-caption" in it.classes }
+                ?.let { inlineText(it).takeIf(String::isNotEmpty) }
+            val marker = HtmlNodes.findFirst(tr) { "od" in it.classes }?.let { markerOf(it.attrs["style"]) }
+            val figure = figureOf(img, caption, marker) ?: return null
+            // A Kartographer caption calls the map interactive; here it is a still picture.
+            return if (figure.kind == FigureKind.MAP) figure.copy(caption = figure.caption?.let(::stillMapCaption)) else figure
+        }
+
+        private fun stillMapCaption(caption: String): String =
+            if (caption.startsWith("Interactive map", ignoreCase = true)) "Map" + caption.substring("Interactive map".length) else caption
+
+        private val PERCENT = Regex("""(top|left)\s*:\s*(-?[0-9.]+)%""")
+
+        private fun markerOf(style: String?): Marker? {
+            if (style == null) return null
+            val values = PERCENT.findAll(style).associate { it.groupValues[1] to it.groupValues[2].toFloatOrNull() }
+            val x = values["left"] ?: return null
+            val y = values["top"] ?: return null
+            return Marker((x / 100f).coerceIn(0f, 1f), (y / 100f).coerceIn(0f, 1f))
+        }
+
+        // --- Tables ---
+
+        private fun extractTable(table: Element): Block.Table? {
+            val caption = table.children.firstOrNull { it is Element && it.name == "caption" }
+                ?.let { inlineText(it as Element).takeIf(String::isNotEmpty) }
+            val rows = tableRows(table).filterNot(::isHidden).map { tr ->
                 tr.children.filterIsInstance<Element>()
                     .filter { it.name == "td" || it.name == "th" }
-                    .map { inlineText(it) }
+                    .map { cell ->
+                        TableCell(
+                            text = inlineText(cell, breaks = true),
+                            header = cell.name == "th",
+                            colSpan = spanOf(cell.attrs["colspan"]),
+                            rowSpan = spanOf(cell.attrs["rowspan"]),
+                            shade = TableGrid.shade(cell.attrs["style"], cell.attrs["bgcolor"]),
+                        )
+                    }
             }.filter { it.isNotEmpty() }
-            if (headers.isEmpty() && rows.isEmpty()) return null
-            return Block.SimpleTable(headers, rows)
+            if (rows.isEmpty() || rows.all { row -> row.all { it.text.isEmpty() && it.shade == null } }) return null
+            return Block.Table(caption, rows)
         }
+
+        private fun spanOf(attr: String?): Int = attr?.trim()?.toIntOrNull()?.coerceAtLeast(1) ?: 1
 
         /** Direct rows of [table]: tr children of the table and of its row-group children. */
         private fun tableRows(table: Element): List<Element> {
@@ -247,153 +427,98 @@ data class ArticleDocument(val blocks: List<Block>) {
             return rows
         }
 
-        private fun mathSrc(mathSpan: Element): String? =
-            HtmlNodes.findFirst(mathSpan) { it.name == "img" }?.attrs?.get("src")?.takeIf { it.isNotBlank() }
-
-        /** A math span's [Block.MathImage], if it carries a usable image src. */
-        private fun extractMath(span: Element): Block.MathImage? = mathSrc(span)?.let { Block.MathImage(it) }
-
-        /**
-         * A `<p>` in a math-bearing article is not always one paragraph: display
-         * equations live inside paragraphs — solo (often carrying the -inline
-         * class) or mixed with prose. Solo math promotes to one MathImage; a
-         * mixed paragraph splits on its display-class spans, prose segments
-         * becoming Paragraphs and each display span a MathImage, in document
-         * order. Inline-class math in prose keeps contributing alt text, as ever.
-         */
-        private fun extractParagraph(p: Element, out: MutableList<Block>) {
-            val solo = soloMathSpan(p)
-            if (solo != null) {
-                extractMath(solo)?.let(out::add)
-                return
-            }
-            val segment = ArrayList<HtmlNode>()
-            fun flush() {
-                if (segment.isEmpty()) return
-                // The split loop above sees only direct children; a display
-                // span nested inside any inline wrapper lands in the segment
-                // and must still drop rather than leak its LaTeX alt text.
-                val spans = inlineSpans(segment, dropDisplayMath = true)
-                if (spans.isNotEmpty()) out.add(Block.Paragraph(spans))
-                segment.clear()
-            }
-            for (child in p.children) {
-                if (child is Element && child.name == "span" &&
-                    "mwe-math-element" in child.classes && isDisplayMath(child)
-                ) {
-                    flush()
-                    extractMath(child)?.let(out::add)
-                } else {
-                    segment.add(child)
-                }
-            }
-            flush()
-        }
-
-        /** The single math span if [p]'s content is exactly that span plus blank text. */
-        private fun soloMathSpan(p: Element): Element? {
-            var span: Element? = null
-            for (child in p.children) {
-                when (child) {
-                    is TextNode -> if (child.text.isNotBlank()) return null
-                    is Element -> {
-                        if (child.name == "span" && "mwe-math-element" in child.classes && span == null) {
-                            span = child
-                        } else {
-                            return null
-                        }
-                    }
-                }
-            }
-            return span
-        }
-
-        /** Every math span under [root] (document order, iterative) as MathImage blocks. */
-        private fun extractMathWithin(root: Element, out: MutableList<Block>) {
-            val stack = ArrayDeque<HtmlNode>()
-            for (i in root.children.indices.reversed()) stack.addLast(root.children[i])
-            while (stack.isNotEmpty()) {
-                val n = stack.removeLast()
-                if (n !is Element) continue
-                if (n.name == "span" && "mwe-math-element" in n.classes) {
-                    extractMath(n)?.let(out::add)
-                    continue // never descend into a math span
-                }
-                for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
-            }
-        }
+        private fun isHidden(el: Element): Boolean =
+            el.attrs["style"]?.replace(WHITESPACE_RUN, "")?.contains("display:none", ignoreCase = true) == true
 
         // --- Inline spans ---
 
-        private class Frame(val node: HtmlNode, val bold: Boolean, val italic: Boolean)
+        private class Frame(
+            val node: HtmlNode,
+            val bold: Boolean,
+            val italic: Boolean,
+            val script: Script,
+            val hlist: Boolean,
+        )
+
+        /** Block-ish elements that start a new line in label/value text. */
+        private val LINE_STARTERS = setOf("div", "p", "dt", "dd", "tr")
 
         /**
-         * Collects styled text pieces under [root] in document order —
-         * iterative, with bold/italic state carried on the stack. Inline math
-         * contributes its alt text; stray inline images contribute nothing.
-         * [dropDisplayMath] drops display-class math spans instead: list
-         * items, blockquotes, and paragraph prose segments have no
-         * inline-block slot to promote a MathImage into, so display math
-         * there must not leak its LaTeX alt text either. Inline-class math
-         * is unaffected.
+         * Collects styled text pieces under [nodes] in document order —
+         * iterative, with style state carried on the stack. `<math>`
+         * contributes its linearized form (or an "[equation not shown]" note);
+         * `<sup>`/`<sub>` set the baseline; stray inline images contribute
+         * nothing. With [breaks], list items, `<br>` and block boundaries
+         * become line breaks — or " · " between items of a horizontal list.
          */
-        private fun inlineSpans(
-            root: Element,
-            excludeNestedLists: Boolean = false,
-            dropDisplayMath: Boolean = false,
-        ): List<InlineSpan> = inlineSpans(root.children, excludeNestedLists, dropDisplayMath)
-
-        /** [inlineSpans] over an explicit node list — lets a caller extract a segment of a parent's children. */
         private fun inlineSpans(
             nodes: List<HtmlNode>,
             excludeNestedLists: Boolean = false,
-            dropDisplayMath: Boolean = false,
+            breaks: Boolean = false,
         ): List<InlineSpan> {
             val pieces = ArrayList<InlineSpan>()
             val stack = ArrayDeque<Frame>()
 
-            fun pushChildren(el: Element, bold: Boolean, italic: Boolean) {
-                for (i in el.children.indices.reversed()) {
-                    stack.addLast(Frame(el.children[i], bold, italic))
-                }
+            fun push(
+                children: List<HtmlNode>,
+                f: Frame,
+                bold: Boolean = f.bold,
+                italic: Boolean = f.italic,
+                script: Script = f.script,
+                hlist: Boolean = f.hlist,
+            ) {
+                for (i in children.indices.reversed()) stack.addLast(Frame(children[i], bold, italic, script, hlist))
             }
 
             for (i in nodes.indices.reversed()) {
-                stack.addLast(Frame(nodes[i], bold = false, italic = false))
+                stack.addLast(Frame(nodes[i], bold = false, italic = false, script = Script.NONE, hlist = false))
             }
             while (stack.isNotEmpty()) {
                 val frame = stack.removeLast()
                 when (val n = frame.node) {
-                    is TextNode -> pieces.add(InlineSpan(n.text, frame.bold, frame.italic))
+                    is TextNode -> pieces.add(InlineSpan(n.text, frame.bold, frame.italic, frame.script))
                     is Element -> {
+                        val hlist = frame.hlist || "hlist" in n.classes
                         when {
                             // Hidden microformat spans (bday etc.) must not leak as text.
-                            n.attrs["style"]?.replace(WHITESPACE_RUN, "")
-                                ?.contains("display:none", ignoreCase = true) == true -> {}
-                            n.name == "b" || n.name == "strong" ->
-                                pushChildren(n, bold = true, italic = frame.italic)
-                            n.name == "i" || n.name == "em" ->
-                                pushChildren(n, bold = frame.bold, italic = true)
-                            n.name == "span" && "mwe-math-element" in n.classes -> {
-                                if (!(dropDisplayMath && isDisplayMath(n))) {
-                                    val alt = HtmlNodes.findFirst(n) { it.name == "img" }?.attrs?.get("alt")
-                                    if (!alt.isNullOrBlank()) pieces.add(InlineSpan(alt, frame.bold, frame.italic))
+                            isHidden(n) -> {}
+                            n.name == "b" || n.name == "strong" -> push(n.children, frame, bold = true, hlist = hlist)
+                            n.name == "i" || n.name == "em" -> push(n.children, frame, italic = true, hlist = hlist)
+                            n.name == "sup" -> push(n.children, frame, script = Script.SUPER, hlist = hlist)
+                            n.name == "sub" -> push(n.children, frame, script = Script.SUB, hlist = hlist)
+                            n.name == "math" -> {
+                                val math = MathLinear.spans(n, frame.bold)
+                                if (math != null) {
+                                    pieces.addAll(math)
+                                } else {
+                                    pieces.add(InlineSpan(Notices.INLINE_EQUATION, italic = true, muted = true))
                                 }
                             }
-                            n.name == "img" -> {} // stray inline image: contributes nothing
-                            n.name == "br" -> pieces.add(InlineSpan(" ", frame.bold, frame.italic))
-                            excludeNestedLists && (n.name == "ul" || n.name == "ol") -> {}
-                            else -> pushChildren(n, frame.bold, frame.italic)
+                            n.name == "img" || n.name == "audio" || n.name == "video" -> {}
+                            n.name == "br" -> pieces.add(InlineSpan(if (breaks) "$LINE" else " ", frame.bold, frame.italic))
+                            (n.name == "ul" || n.name == "ol") && (excludeNestedLists || "gallery" in n.classes) -> {}
+                            breaks && (n.name == "ul" || n.name == "ol") -> {
+                                val items = n.children.filterIsInstance<Element>().filter { it.name == "li" }
+                                val separator = if (hlist) " · " else "$LINE"
+                                for (j in items.indices.reversed()) {
+                                    stack.addLast(Frame(items[j], frame.bold, frame.italic, frame.script, hlist))
+                                    if (j > 0) {
+                                        stack.addLast(Frame(TextNode(separator), frame.bold, frame.italic, Script.NONE, hlist))
+                                    }
+                                }
+                                if (!hlist) pieces.add(InlineSpan("$LINE"))
+                            }
+                            breaks && n.name in LINE_STARTERS -> {
+                                if (!hlist) pieces.add(InlineSpan("$LINE"))
+                                push(n.children, frame, hlist = hlist)
+                            }
+                            else -> push(n.children, frame, hlist = hlist)
                         }
                     }
                 }
             }
             return mergeAndClean(pieces)
         }
-
-        /** True if [mathSpan]'s fallback image carries the display (not inline) class. */
-        private fun isDisplayMath(mathSpan: Element): Boolean =
-            HtmlNodes.findFirst(mathSpan) { it.name == "img" && "mwe-math-fallback-image-display" in it.classes } != null
 
         private val WHITESPACE_RUN = Regex("[ \t\n\r]+")
 
@@ -404,29 +529,24 @@ data class ArticleDocument(val blocks: List<Block>) {
             // long same-style runs link stripping produces.
             val merged = ArrayList<InlineSpan>()
             val run = StringBuilder(pieces[0].text)
-            var bold = pieces[0].bold
-            var italic = pieces[0].italic
+            var style = pieces[0].copy(text = "")
             for (i in 1 until pieces.size) {
                 val p = pieces[i]
-                if (p.bold == bold && p.italic == italic) {
+                if (p.bold == style.bold && p.italic == style.italic && p.script == style.script && p.muted == style.muted) {
                     run.append(p.text)
                 } else {
-                    merged.add(InlineSpan(run.toString(), bold, italic))
+                    merged.add(style.copy(text = run.toString()))
                     run.setLength(0)
                     run.append(p.text)
-                    bold = p.bold
-                    italic = p.italic
+                    style = p.copy(text = "")
                 }
             }
-            merged.add(InlineSpan(run.toString(), bold, italic))
+            merged.add(style.copy(text = run.toString()))
             // Collapse whitespace runs; trim the outer edges of the whole run.
-            val spans = merged.map { it.copy(text = WHITESPACE_RUN.replace(it.text, " ")) }
-                .toMutableList()
-            if (spans.isNotEmpty()) {
-                spans[0] = spans[0].copy(text = spans[0].text.trimStart())
-                val lastIdx = spans.size - 1
-                spans[lastIdx] = spans[lastIdx].copy(text = spans[lastIdx].text.trimEnd())
-            }
+            val spans = merged.map { it.copy(text = WHITESPACE_RUN.replace(it.text, " ")) }.toMutableList()
+            spans[0] = spans[0].copy(text = spans[0].text.trimStart())
+            val lastIdx = spans.size - 1
+            spans[lastIdx] = spans[lastIdx].copy(text = spans[lastIdx].text.trimEnd())
             // Whitespace on both sides of a style boundary would render as a
             // double space (HTML collapses across elements) — M3 review finding 5.
             for (i in 1 until spans.size) {
@@ -437,9 +557,51 @@ data class ArticleDocument(val blocks: List<Block>) {
             return spans.filter { it.text.isNotEmpty() }
         }
 
-        /** Single trimmed, whitespace-collapsed text of [el]'s inline content. */
-        private fun inlineText(el: Element): String =
-            inlineSpans(el).joinToString("") { it.text }.trim()
+        private val LINE_RUN = Regex("[ \t]*$LINE[$LINE \t]*")
 
+        /**
+         * Single trimmed, whitespace-collapsed text of [el]'s inline content.
+         * With [breaks], line breaks survive as `\n` (never doubled, never at
+         * either end). Plain text has no styling, so super- and subscripts
+         * fall back to Unicode script characters where they exist.
+         */
+        private fun inlineText(el: Element, breaks: Boolean = false): String {
+            val text = inlineSpans(el.children, breaks = breaks).joinToString("") { span ->
+                when (span.script) {
+                    Script.SUPER -> scriptText(span.text, SUPERS, "^")
+                    Script.SUB -> scriptText(span.text, SUBS, "_")
+                    Script.NONE -> span.text
+                }
+            }
+            return LINE_RUN.replace(text, "\n").trim('\n', ' ')
+        }
+
+        private const val PLAIN = "0123456789+-=()ni"
+        private const val SUPERS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"
+        private const val SUBS = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₙᵢ"
+
+        /**
+         * [text] in Unicode script characters when every character has one;
+         * a short lowercase run (an ordinal's "st", French "er") as-is; anything
+         * else after a [marker] ("^", "_"), parenthesized when longer than one
+         * character.
+         */
+        private fun scriptText(text: String, table: String, marker: String): String {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return text
+            val mapped = StringBuilder()
+            for (c in trimmed) {
+                val i = PLAIN.indexOf(if (c == '−') '-' else c)
+                if (i < 0) {
+                    return when {
+                        trimmed.length <= 3 && trimmed.all { it in 'a'..'z' } -> trimmed
+                        trimmed.length == 1 -> marker + trimmed
+                        else -> "$marker($trimmed)"
+                    }
+                }
+                mapped.append(table[i])
+            }
+            return mapped.toString()
+        }
     }
 }

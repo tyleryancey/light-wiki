@@ -40,9 +40,25 @@ object ArticlePipeline {
         "Citations",
         "General_and_cited_sources",
         "Works_cited",
+        // Composite headings (Tyler, 2026-11-28): sections that pool
+        // explanatory notes with the citation list. Mostly apparatus; the
+        // ruling accepts losing the occasional explanatory note in them.
+        // Measured on enwiki 2026-11-28 by heading search: Notes and
+        // references ~21k pages, References and notes ~3.9k, the other four
+        // a few hundred each. Plain Notes/Footnotes stay kept (prose).
+        "Notes_and_references",
+        "References_and_notes",
+        "Notes_and_citations",
+        "Citations_and_notes",
+        "Notes_and_sources",
+        "Sources_and_notes",
     )
 
-    /** Classes whose elements are dropped wholesale (exclusions §2 + galleries per §1-res.4). */
+    /**
+     * Classes whose elements are dropped wholesale (exclusions §2). Galleries
+     * left this set when they began extracting as figures, and hatnotes moved
+     * to their own carve-out check ("Not to be confused" notes survive).
+     */
     private val CLUTTER_CLASSES = setOf(
         "mw-editsection",
         "navbox",
@@ -51,11 +67,16 @@ object ArticlePipeline {
         "mw-empty-elt",
         "noprint",
         "toc",
-        "hatnote",
         "dablink",
         "redirectMsg",
         "sidebar",
-        "gallery",
+        "mw-cite-backlink", // the "^" jump-back link at the head of every kept note
+        // Coordinates print twice (degrees-minutes-seconds, then decimal); the
+        // page's TemplateStyles hide the second copy, and the lexer drops
+        // those styles, so the hiding happens here.
+        "geo-nondefault",
+        "geo-multi-punct",
+        "geo-inline-hidden",
     )
 
     fun process(root: Element): Element =
@@ -131,6 +152,7 @@ object ArticlePipeline {
                         child is Element && child.name == "noscript" ->
                             HtmlNodes.findFirst(child) { it.name == "img" }?.let { fixImg(it) } // promote or drop
                         child is Element && child.name == "img" -> fixImg(child)
+                        child is Element && child.name in MEDIA_URL_ATTRS -> recurse(fixMediaAttrs(child), depth + 1)
                         else -> recurse(child, depth + 1)
                     }
                 },
@@ -139,12 +161,37 @@ object ArticlePipeline {
 
     private fun fixImg(img: Element): Element {
         val attrs = LinkedHashMap(img.attrs)
-        attrs["src"]?.let { if (it.startsWith("//")) attrs["src"] = "https:$it" }
+        attrs["src"]?.let { attrs["src"] = normalizeMediaUrl(it) }
         attrs.remove("srcset")
         attrs.remove("data-srcset")
         attrs.remove("style")
         // width/height deliberately KEPT (03 §1.8): aspect-ratio placeholders.
         return img.copy(attrs = attrs)
+    }
+
+    /** Media elements whose URL attributes get the same normalization as `img src`. */
+    private val MEDIA_URL_ATTRS = mapOf("video" to "poster", "source" to "src")
+
+    /** Normalizes a video poster / media source URL; any other element comes back unchanged. */
+    private fun fixMediaAttrs(el: Element): Element {
+        val attr = MEDIA_URL_ATTRS[el.name] ?: return el
+        val value = el.attrs[attr] ?: return el
+        return el.copy(attrs = LinkedHashMap(el.attrs).also { it[attr] = normalizeMediaUrl(value) })
+    }
+
+    /**
+     * Protocol-relative → https, and Wikimedia's `utm_*` campaign parameters
+     * dropped (they tag the source wiki, not the reader, but the tool has no
+     * reason to send them). Every other query parameter is kept — Kartographer
+     * map URLs carry their markers in `groups=`.
+     */
+    internal fun normalizeMediaUrl(src: String): String {
+        var url = src.trim()
+        if (url.startsWith("//")) url = "https:$url"
+        val q = url.indexOf('?')
+        if (q < 0) return url
+        val kept = url.substring(q + 1).split('&').filter { it.isNotEmpty() && !it.startsWith("utm_") }
+        return if (kept.isEmpty()) url.substring(0, q) else url.substring(0, q) + "?" + kept.joinToString("&")
     }
 
     internal fun stripClutter(root: Element): Element =
@@ -158,8 +205,37 @@ object ArticlePipeline {
 
     private fun isClutter(el: Element): Boolean {
         val classes = el.classes
-        if (classes.any { it in CLUTTER_CLASSES || it.startsWith("mw-gallery") }) return true
+        // Hatnote carve-out: "Not to be confused" notes orient rather than
+        // navigate, so they alone survive.
+        if ("hatnote" in classes) return !startsWithOrientingPrefix(el)
+        if (classes.any { it in CLUTTER_CLASSES }) return true
         return el.name == "sup" && "reference" in classes
+    }
+
+    private const val HATNOTE_PREFIX = "Not to be confused"
+
+    /**
+     * Bounded prefix probe: walks the subtree in document order but reads
+     * only enough characters to decide — never materializes the whole text.
+     * Leading whitespace is skipped; interior runs collapse to one space so
+     * the prefix may span node boundaries.
+     */
+    private fun startsWithOrientingPrefix(el: Element): Boolean {
+        val sb = StringBuilder(HATNOTE_PREFIX.length + 1)
+        val stack = ArrayDeque<HtmlNode>()
+        for (i in el.children.indices.reversed()) stack.addLast(el.children[i])
+        while (stack.isNotEmpty()) {
+            when (val n = stack.removeLast()) {
+                is TextNode -> for (c in n.text) {
+                    val ch = if (c.isWhitespace()) ' ' else c
+                    if (ch == ' ' && (sb.isEmpty() || sb.last() == ' ')) continue
+                    sb.append(ch)
+                    if (sb.length >= HATNOTE_PREFIX.length) return sb.startsWith(HATNOTE_PREFIX)
+                }
+                is Element -> for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
+            }
+        }
+        return false
     }
 
     /**
@@ -193,8 +269,8 @@ object ArticlePipeline {
                 }
                 child.name == "img" -> if (!isClutter(child)) out.add(fixImg(child))
                 isClutter(child) -> {}
-                depth > MAX_DEPTH -> out.add(child.copy(children = emptyList()))
-                else -> out.add(child.copy(children = fusedChildren(child.children, depth + 1)))
+                depth > MAX_DEPTH -> out.add(fixMediaAttrs(child).copy(children = emptyList()))
+                else -> out.add(fixMediaAttrs(child).copy(children = fusedChildren(child.children, depth + 1)))
             }
         }
         return out

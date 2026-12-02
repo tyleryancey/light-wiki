@@ -17,7 +17,7 @@ fun stripSnippetHtml(snippet: String): String {
     // row where a non-breaking space would defeat trim and the ellipsis
     // heuristic, so normalize it to a plain space.
     val decoded = HtmlEntities.decodeAll(withoutTags).replace('\u00A0', ' ')
-    return decoded.trim().withEllipsisIfTruncated()
+    return decoded.trim().withEllipsisIfTruncated().withEllipsisIfMidSentence()
 }
 
 // Wikipedia's search snippet is a fixed-length excerpt that frequently lands
@@ -29,4 +29,16 @@ private fun String.withEllipsisIfTruncated(): String {
     val endsCleanly = last == '.' || last == '!' || last == '?' ||
         last == '…' || last == '"' || last == ')' || last == ']'
     return if (endsCleanly) this else "$this…"
+}
+
+// The excerpt can also START mid-sentence: a lowercase first letter, or a
+// leading comma, semicolon, colon or closing bracket, means the sentence
+// began before the excerpt. A capitalized start is left alone — it is
+// usually a sentence start (a proper noun mid-sentence cannot be told apart,
+// and saying nothing is the honest choice there).
+private fun String.withEllipsisIfMidSentence(): String {
+    val first = firstOrNull() ?: return this
+    val midSentence = first.isLowerCase() || first == ',' || first == ';' || first == ':' ||
+        first == ')' || first == ']'
+    return if (midSentence) "…$this" else this
 }

@@ -63,6 +63,6 @@ object HtmlNodes {
         return el.children.firstOrNull { it is Element && it.name in HEADING_NAMES } as Element?
     }
 
-    private val HEADING_NAMES = setOf("h2", "h3", "h4")
+    private val HEADING_NAMES = setOf("h2", "h3", "h4", "h5", "h6")
     private val NO_SKIP: (Element) -> Boolean = { false }
 }

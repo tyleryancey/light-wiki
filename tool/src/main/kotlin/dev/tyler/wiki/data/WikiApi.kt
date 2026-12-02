@@ -47,17 +47,32 @@ data class ParsePayload(val title: String = "", val text: String = "")
 // --- Host allowlist ---
 
 /**
- * The only two hosts this tool ever contacts. Asserted at the client seam on
- * every request — makes the vetting-defense claim mechanical.
+ * The only hosts this tool ever contacts — an enumerated set, never a
+ * pattern. Asserted at the client seam on every request, which makes the
+ * vetting-defense claim mechanical:
+ *
+ * - `en.wikipedia.org` — the API (search, pageprops, parse).
+ * - `upload.wikimedia.org` — original media files: audio clips, and the
+ *   images that are not thumbnails.
+ * - `thumb.wikimedia.org` — article image thumbnails. Wikipedia moved its
+ *   thumbnails here in autumn 2026; the same files still answer on
+ *   `upload.wikimedia.org`, but the page HTML now names this host.
+ * - `maps.wikimedia.org` — static Kartographer map images (an OpenStreetMap
+ *   rendering; the renderer credits it under every map).
  */
 object WikiHosts {
-    val ALLOWED = setOf("en.wikipedia.org", "upload.wikimedia.org")
+    val ALLOWED = setOf(
+        "en.wikipedia.org",
+        "upload.wikimedia.org",
+        "thumb.wikimedia.org",
+        "maps.wikimedia.org",
+    )
 
     fun assertAllowed(url: String) {
         val uri = java.net.URI(url)
         require(uri.scheme == "https") { "non-https request refused: $url" }
         require(uri.port == -1) { "explicit port refused: $url" }
-        require(uri.host in ALLOWED) { "host not on the two-host allowlist: $url" }
+        require(uri.host in ALLOWED) { "host not on the allowlist: $url" }
     }
 
     /** One UA for every request the tool makes — API and images alike. */

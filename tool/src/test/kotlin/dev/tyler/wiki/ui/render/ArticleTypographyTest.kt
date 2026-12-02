@@ -15,6 +15,14 @@ class ArticleTypographyTest {
     }
 
     @Test
+    fun `level five and six headings step down but never below body size`() {
+        assertEquals(1.0f, ArticleTypography.headingEm(5))
+        assertEquals(1.0f, ArticleTypography.headingEm(6))
+        assertEquals(true, ArticleTypography.headingItalic(6), "h6 is told apart from h5 by style, not size")
+        assertEquals(false, ArticleTypography.headingItalic(5))
+    }
+
+    @Test
     fun `lead body and caption ems follow the May css`() {
         assertEquals(1.05f, ArticleTypography.LEAD_EM)
         assertEquals(1.0f, ArticleTypography.BODY_EM)
