@@ -157,7 +157,7 @@ private fun ZoomPage(figure: Block.Figure, onZoomed: (Boolean) -> Unit) {
                 }
                 Image(
                     bitmap = bitmap,
-                    contentDescription = figure.caption ?: "Image",
+                    contentDescription = figure.caption ?: figure.alt ?: "Image",
                     contentScale = ContentScale.Fit,
                     colorFilter = GRAYSCALE,
                     modifier = Modifier

@@ -29,4 +29,24 @@ class FusionEquivalenceTest {
             )
         }
     }
+
+    /** Shapes no fixture holds, around the hatnote-links branch. */
+    @Test
+    fun `fused local passes equal the sequential composition on hatnote edge cases`() {
+        val cases = listOf(
+            """<video class="hatnote" poster="//upload.wikimedia.org/x.jpg?utm_source=a"><source src="//upload.wikimedia.org/x.webm?utm_source=a"></video>""",
+            """<div class="navbox"><div class="hatnote">See <a href="/wiki/A" title="A">A</a></div></div>""",
+            """<div class="hatnote">See <div class="navbox">x</div><sup class="reference">[1]</sup><a href="/wiki/A" title="A">A <a href="/wiki/B" title="B">B</a></a></div>""",
+            """<a href="/wiki/A"><div class="hatnote"><a href="/wiki/B" title="B">B</a></div></a>""",
+            """<div class="hatnote"><noscript><img src="//upload.wikimedia.org/i.png"></noscript><div class="hatnote"><a href="/wiki/C" title="C">C</a></div></div>""",
+        )
+        for (html in cases) {
+            val tree = HtmlTree.parse(html)
+            assertEquals(
+                ArticlePipeline.stripClutter(ArticlePipeline.fixImages(ArticlePipeline.stripLinks(tree))),
+                ArticlePipeline.fusedLocalPasses(tree),
+                "fused pipeline diverged on: $html",
+            )
+        }
+    }
 }

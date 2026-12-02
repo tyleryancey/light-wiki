@@ -38,13 +38,6 @@ object DisambigParser {
         "toc", "tocright", "metadata", "noprint", "thumb", "mw-editsection",
     )
 
-    private val NON_ARTICLE_NAMESPACES = setOf(
-        "File", "Image", "Media", "Wikipedia", "WP", "Help",
-        "Category", "Template", "Special", "Portal", "Talk", "User",
-        "User_talk", "Wikipedia_talk", "Template_talk", "Category_talk",
-        "MediaWiki", "MediaWiki_talk", "Module",
-    )
-
     fun parse(root: Element): List<DisambiguationSection> {
         val container = HtmlNodes.contentRoot(root)
 
@@ -97,7 +90,7 @@ object DisambigParser {
      * (e.g. a nested sister-site box) never contributes links.
      */
     private fun extractEntry(li: Element): DisambiguationEntry? {
-        val link = HtmlNodes.findFirst(li, skip = ::isNonEntryChrome) { it.name == "a" && isArticleLink(it) }
+        val link = HtmlNodes.findFirst(li, skip = ::isNonEntryChrome) { it.name == "a" && WikiLinks.isArticleLink(it) }
             ?: return null
 
         val linkText = flatText(link).trim()
@@ -111,17 +104,6 @@ object DisambigParser {
             .takeIf { it.isNotEmpty() }
 
         return DisambiguationEntry(title = title, description = description)
-    }
-
-    private fun isArticleLink(a: Element): Boolean {
-        val classes = a.classes
-        if ("extiw" in classes || "new" in classes) return false
-        val href = a.attrs["href"] ?: return false
-        if (!href.startsWith("/wiki/")) return false
-        val path = href.removePrefix("/wiki/").substringBefore('#')
-        val firstColon = path.indexOf(':')
-        if (firstColon < 0) return true
-        return path.substring(0, firstColon) !in NON_ARTICLE_NAMESPACES
     }
 
     /**

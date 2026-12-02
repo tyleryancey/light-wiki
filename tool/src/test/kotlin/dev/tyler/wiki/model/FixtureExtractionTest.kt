@@ -120,6 +120,22 @@ class FixtureExtractionTest {
     }
 
     @Test
+    fun `great wave shows every picture of its multiple-image boxes`() {
+        val captions = extract("great-wave-kanagawa").blocks.filterIsInstance<Block.Figure>().mapNotNull { it.caption }
+        for (start in listOf("Fractal-like detail", "Detail of the small wave", "Kanagawa-oki Honmoku no zu", "Oshiokuri Hato Tsusen no Zu", "Kaijo no Fuji")) {
+            assertTrue(captions.any { it.startsWith(start) }, "missing picture: $start")
+        }
+    }
+
+    @Test
+    fun `mercury's silver-mine map keeps all eleven pins`() {
+        val map = extract("mercury-element").blocks.filterIsInstance<Block.Figure>()
+            .single { it.caption?.startsWith("The location of major 18th century Spanish silver") == true }
+        assertEquals(11, map.markers.size)
+        assertTrue("Idrija" in map.caption.orEmpty())
+    }
+
+    @Test
     fun `fourier transform keeps its equation numbers in order`() {
         val labels = extract("fourier-transform").blocks.filterIsInstance<Block.Equation>().mapNotNull { it.label }
         assertEquals(listOf("(Eq.1)", "(Eq.2)"), labels.take(2))
