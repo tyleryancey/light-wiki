@@ -1,4 +1,4 @@
-# 00 — Feasibility & Permissibility Assessment — Wiki
+# 00 — Feasibility & Permissibility Assessment — Cyclopedia
 
 This is a PER-TOOL assessment: does this specific tool clear the SDK's
 technical bar and Light's approval bar. The broad cross-tool survey lives in
@@ -22,7 +22,7 @@ M1 re-verifies against this repo's vendored copy.
 - **Bitmap decode:** `android.graphics.BitmapFactory` is not blocked by the plugin scan, but is **used nowhere in `sdk/` or `examples/`** — an unproven path on this platform. ⚠️ Gated: M6 opens with a ½-day spike (hardcoded `upload.wikimedia.org` fetch → `decodeStream` → `ImageBitmap` with saturation-0 `ColorFilter` on the AVD). Pre-authorized retreat if it fails for a sandbox reason: text-only v1 (defense tightens to one domain).
 - **Persistence:** `SealedLightContext.dataStore` (`sdk/client/.../LightActivity.kt:223–226`); `androidx.datastore` allow-listed. ✅
 - **Navigation:** `LightScreen.navigateTo(...)` / `goBack(...)` (`LightScreen.kt:40,45`); per-screen `LightViewModel`s; in-memory back stack (process death → initial screen, acceptable by design — no history). ✅
-- **No server RPCs:** Wiki calls no `LightServiceMethod` at all, so nothing is gated on vetting approval; unvetted sideloads run fully (ringtone-studio precedent on TLP301, 2026-07-25). ✅
+- **No server RPCs:** Cyclopedia calls no `LightServiceMethod` at all, so nothing is gated on vetting approval; unvetted sideloads run fully (ringtone-studio precedent on TLP301, 2026-07-25). ✅
 
 ## Permission allow-list check
 
@@ -34,7 +34,7 @@ Everything used is already allow-listed: `androidx.compose`, `androidx.activity:
 
 ## Ethos argument
 
-Light's approval bar: the tool "matches the Light ethos both functionally and aesthetically." Wiki is a reference lookup in the Dictionary tool's grammar — a standing community request. **Finite by construction:** one deliberately typed search → ≤20 results → one article; the screen ends where the article ends. **No engagement mechanics:** links stripped to plain text (the app cannot go where a page points), no feed, no related/trending/random, no history, no notifications, no accounts, no telemetry, no tips. **Aesthetically native:** `sdk:ui` throughout, theme tokens only, grayscale images, portrait-locked. The only setting is text size.
+Light's approval bar: the tool "matches the Light ethos both functionally and aesthetically." Cyclopedia is a reference lookup in the Dictionary tool's grammar — a standing community request. **Finite by construction:** one deliberately typed search → ≤20 results → one article; the screen ends where the article ends. **No engagement mechanics:** links stripped to plain text (the app cannot go where a page points), no feed, no related/trending/random, no history, no notifications, no accounts, no telemetry, no tips. **Aesthetically native:** `sdk:ui` throughout, theme tokens only, grayscale images, portrait-locked. The only setting is text size.
 
 ## Verdict
 

@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://en.wikipedia.org/w/api.php"
-UA = "LightWiki-fixture-harvest/0.2 (+https://github.com/tyleryancey/light-wiki)"
+UA = "Cyclopedia-fixture-harvest/0.2 (+https://github.com/tyleryancey/light-cyclopedia)"
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "src/test/resources/fixtures"
 
 # (file slug, article title) — parse output, the .parse.text field verbatim.

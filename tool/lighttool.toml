@@ -1,6 +1,6 @@
 [tool]
-id            = "dev.tyler.wiki"
-label         = "Wiki"
+id            = "dev.tyler.cyclopedia"
+label         = "Cyclopedia"
 versionCode   = 1
 versionName   = "0.1.0"
 permissions   = ["android.permission.INTERNET"]

@@ -1,4 +1,4 @@
-# Wiki
+# Cyclopedia
 
 TODO: one paragraph, in your own words — what this tool does and who it's for. See `docs/README-CHECKLIST.md` in light-workspace for what makes this section good.
 
@@ -8,17 +8,17 @@ TODO: device/emulator captures of the actual states a user sees.
 
 ## Install (sideload)
 
-TODO: download the latest release APK from [Releases](https://github.com/tyleryancey/light-wiki/releases) and sideload it via Android Studio / adb, per the LightOS developer docs.
+TODO: download the latest release APK from [Releases](https://github.com/tyleryancey/light-cyclopedia/releases) and sideload it via Android Studio / adb, per the LightOS developer docs.
 
 ## LP3 / LightOS compatibility
 
-TODO: state what was actually tested — emulator vs. physical Light Phone III, LightOS version. Tool ID: `dev.tyler.wiki`.
+TODO: state what was actually tested — emulator vs. physical Light Phone III, LightOS version. Tool ID: `dev.tyler.cyclopedia`.
 
 ## Build from source
 
 ```
-git clone https://github.com/tyleryancey/light-wiki.git
-cd $(basename tyleryancey/light-wiki)
+git clone https://github.com/tyleryancey/light-cyclopedia.git
+cd $(basename tyleryancey/light-cyclopedia)
 ./gradlew :tool:assembleRelease
 ```
 
