@@ -1,5 +1,6 @@
 package dev.tyler.wiki.model
 
+import dev.tyler.wiki.math.MathLayout
 import dev.tyler.wiki.parser.HtmlNode
 import dev.tyler.wiki.parser.HtmlNode.Element
 import dev.tyler.wiki.parser.HtmlNode.TextNode
@@ -25,6 +26,28 @@ object MathLinear {
         val out = Builder(bold)
         if (!row(math.elementChildren(), out, Ctx(), 0)) return null
         return out.finish().takeIf { list -> list.any { it.text.isNotBlank() } }
+    }
+
+    /**
+     * A one-line reading of [math] for screen readers and plain text: the
+     * linear form, or for tables (which have none) their tokens in order.
+     */
+    fun reading(math: Element): String {
+        spans(math)?.joinToString("") { it.text }?.takeIf { it.isNotBlank() }?.let { return it }
+        val words = ArrayList<String>()
+        val stack = ArrayDeque<Element>()
+        stack.addLast(math)
+        while (stack.isNotEmpty()) {
+            val el = stack.removeLast()
+            if (el.name in SKIPPED) continue
+            if (el.name in TOKEN_ELEMENTS) {
+                val t = tokenText(el).replace('\u00A0', ' ').trim()
+                if (t.isNotEmpty() && invisible(t) == null) words.add(t)
+                continue
+            }
+            for (c in el.elementChildren().reversed()) stack.addLast(c)
+        }
+        return words.joinToString(" ").ifEmpty { "equation" }
     }
 
     // --- Context and output ------------------------------------------------
@@ -237,7 +260,7 @@ object MathLinear {
         if (text.isEmpty()) return
         val variant = el.attrs["mathvariant"]
         val italic = el.name == "mi" && variant == null && el.attrs["data-mjx-variant"] == null &&
-            text.codePointCount(0, text.length) == 1
+            text.codePointCount(0, text.length) == 1 && !MathLayout.isStyledLetter(text.codePointAt(0))
         if (variant != null && "bold" in variant) {
             out.pieces.add(InlineSpan(text, bold = true, italic = "italic" in variant, script = ctx.script))
         } else {

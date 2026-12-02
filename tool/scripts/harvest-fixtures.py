@@ -38,6 +38,12 @@ ARTICLES = [
     ("quadratic-formula", "Quadratic formula"),          # native MathML, inline + display
     ("golden-gate-bridge", "Golden Gate Bridge"),        # gallery, video, audio, mapframe, hatnotes
     ("fur-elise", "Für Elise"),                          # audio
+    # Added 2026-11-29 for the 2D math renderer.
+    ("matrix-mathematics", "Matrix (mathematics)"),      # matrices, stretchy brackets
+    ("absolute-value", "Absolute value"),                # cases
+    ("system-of-linear-equations", "System of linear equations"),  # aligned systems
+    ("stokes-theorem", "Stokes' theorem"),               # integrals with limits, accents
+    ("actuarial-notation", "Actuarial notation"),        # prescripts as empty-base subscripts
     ("benjamin-tucker", "Benjamin Tucker"),              # composite "Citations and notes" heading
 ]
 

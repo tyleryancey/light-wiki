@@ -1,4 +1,4 @@
-# Light Wiki — rendering exclusions inventory (v5)
+# Light Wiki — rendering exclusions inventory (v6)
 
 What the article/disambiguation pipeline drops, strips, transforms, or leaves
 out. A living doc — keep it in sync when `ArticlePipeline`, `DisambigParser`,
@@ -13,6 +13,19 @@ galleries, Not-to-be-confused notes, aligned tables with spans and gray
 shading, h5/h6, deep lists, super/subscripts, linearized equations, audio,
 video stills and maps. Every section below that changed says so.
 
+**v6 (2026-11-29, round 2):** equations are drawn in two dimensions, and
+nothing the reader leaves out disappears unannounced: dropped sections,
+navigation boxes, sidebars, boxes of links, charts, unknown blocks and media
+it cannot play each leave a note where they were (§1, §2, §9). Hatnotes and
+message boxes are shown; `<pre>`, `<hr>` and paragraph line breaks are kept.
+§11 lists what still does not draw exactly. Later the same day, inline
+maintenance tags ("[citation needed]") came back as muted superscripts (§2)
+and `{{NumBlk}}` equations keep their numbers at the right (§11). After the
+fresh-context review: a gallery picture the reader cannot show, and a box
+dropped from inside running text, leave a note too (a bracketed aside in
+the text); display equations inside quotes and list items get display
+layout (§11).
+
 - **§1–§4, §7–§8 are code-enforced** (auditable against the cited location).
 - **§5–§6 are structurally enforced** — the WebView-era enforcement points
   they replace no longer exist by construction.
@@ -21,7 +34,8 @@ video stills and maps. Every section below that changed says so.
 
 Source files (all under `tool/src/main/kotlin/dev/tyler/wiki/`):
 `pipeline/ArticlePipeline.kt` · `pipeline/DisambigParser.kt` ·
-`model/ArticleDocument.kt` · `model/MathLinear.kt` · `model/TableGrid.kt`.
+`model/ArticleDocument.kt` · `model/Blocks.kt` (`Omissions`) · `model/MathLinear.kt` ·
+`model/TableGrid.kt` · `math/MathLayout.kt` · `math/Shapes.kt`.
 
 ---
 
@@ -29,6 +43,9 @@ Source files (all under `tool/src/main/kotlin/dev/tyler/wiki/`):
 *Enforced: `ArticlePipeline.dropAppendixSections` → `APPENDIX_IDS`. Removes the
 heading container (bare `<h2>` or `div.mw-heading2` wrapper) and all content to
 the next h2 boundary; `mw-heading3+` subsections inside are not boundaries.*
+**v6:** each dropped section leaves an `ArticlePipeline.OMITTED` marker naming
+it, and adjacent ones read as one note in place: "The See also, References
+and External links sections aren't shown in this reader."
 
 | Heading id | Section |
 |---|---|
@@ -89,26 +106,30 @@ the table itself.
 
 ## 2. Removed elements — article pipeline
 *Enforced: `ArticlePipeline.stripClutter` → `CLUTTER_CLASSES` (+ the
-hatnote rule and `sup.reference` in `isClutter`).*
+hatnote/message-box/`Inline-Template` carve-outs and `sup.reference` in
+`isClutter`; the notes come from `omissionFor`).*
 
 | Class / rule | What it is |
 |---|---|
 | `mw-editsection` | "[edit]" section links |
-| `navbox` | Bottom navigation template boxes |
-| `vertical-navbox` | Vertical navigation boxes |
-| `metadata` | Maintenance / metadata templates |
+| `navbox` | Bottom navigation template boxes — **noted** in place, counted ("3 navigation boxes aren't shown in this reader.") *(v6)* |
+| `vertical-navbox` | Vertical navigation boxes — **noted** as a sidebar *(v6)* |
+| `metadata` | Maintenance / metadata templates — **except** article message boxes (`ambox`), shown as banners *(v6)*; sister-project boxes (`side-box`, `sistersitebox`) are **noted** as boxes of links *(v6)* |
 | `mw-empty-elt` | Empty placeholder nodes |
-| `noprint` | Print-hidden chrome |
-| `toc` | Table of contents |
+| `noprint` | Print-hidden chrome — **except** inline maintenance tags (`Inline-Template`: "[citation needed]", "[dead link]", "[clarification needed]", "[vague]", …), shown unlinked as muted superscripts *(v6)* |
+| `toc` | Table of contents (the reader has its own) |
 | `sup.reference` | Inline citation markers ("[1]", "[2]") |
-| `hatnote` | "For X, see Y." pointers — **except** a note starting "Not to be confused", which is kept and renders as a small italic aside *(v5, §10.3)* |
-| `dablink` | Disambiguation pointer notes |
-| `redirectMsg` | "X redirects here" messages |
-| `sidebar` | "Part of a series on…" series sidebars |
+| `redirectMsg` | "(Redirected from X)" messages |
+| `sidebar` | "Part of a series on…" series sidebars — **noted** with their title ("The sidebar “Part of a series on Pollution” isn't shown in this reader.") *(v6)* |
+| `portalbox` | Portal link boxes — **noted** as boxes of links *(v6)* |
 | `mw-cite-backlink` | The "^" jump-back caret at the head of every kept note *(v5)* |
 | `geo-nondefault`, `geo-multi-punct`, `geo-inline-hidden` | The second, decimal copy of a coordinate that the page's own (dropped) styles hide *(v5)* |
 
 Galleries are no longer removed *(v5 — §10.4)*.
+
+**No longer removed (v6):** `hatnote` and `dablink` — every pointer note
+("Main article: …", "For other uses, see …", "Not to be confused with …") is
+shown as a small italic aside, its links stripped (§10.3).
 
 ---
 
@@ -219,14 +240,30 @@ pipeline.*
 
 ## 9. Excluded by consequence of the typed model
 *Enforced: `ArticleDocument.from` recognizes a closed block vocabulary;
-everything else drops silently.*
+anything else that would have shown readers something is noted in place
+(v6; `hasVisibleContent`, `note`).*
 
-- **Unknown block elements** (e.g. `<aside>`, script-driven widgets):
-  dropped. Transparent containers (`div`, `section`, `center`, `main`,
+- **Unknown block elements** (e.g. `<aside>`, script-driven widgets): v6 —
+  replaced by "Part of the article here isn't shown in this reader." when
+  they hold text or media; empty ones (`<link>`, `<meta>`) leave nothing.
+  Transparent containers (`div`, `section`, `center`, `main`,
   `article`, `dl`, `dd`) are recursed through in place; text and inline
   elements sitting directly in one gather into a paragraph (v5).
+- **Charts** (v6): `<svg>`/`<canvas>` blocks (Wikipedia's Charts extension
+  draws SVG) → "A chart isn't shown in this reader." EasyTimeline charts are
+  PNGs on `upload.wikimedia.org` and show as figures.
+- **Message boxes** (v6): an `ambox` shows as a framed banner — the issue
+  and its date, without the "Please help improve…" call to action
+  (`hide-when-compact`) or the icon.
+- **Preformatted text, rules, line breaks** (v6): `<pre>` keeps its spaces
+  and lines in monospace and scrolls sideways; `<hr>` is a rule; a `<br>`
+  inside a paragraph or quote is a line break, except inside a `<span>`
+  (templates stack sub- and superscripts that way, e.g. Hg₂²⁺).
+- **`{{math}}` and `{{mvar}}` text** (v6): set in the same serif face as
+  MathML, `mvar` in italics, as Wikipedia shows them.
 - **Video** (v5): shown as its poster still with a "Video not shown." note.
-  Nothing plays.
+  Nothing plays. v6: a video with no poster, an audio file that cannot be
+  played, and a figure with no media are each noted in place.
 - **Audio** (v5): a Commons recording is a tap-to-play row (the MP3
   transcode when there is one); nothing plays without a tap, and playback
   stops when the article leaves the screen.
@@ -242,12 +279,18 @@ everything else drops silently.*
   where every character has one ("km²", "CO₂"), a short lowercase run as-is
   ("1st"), otherwise a caret ("e^(iπ)"). IPA/pronunciation reads as plain
   text (v3 recommendation stands).
-- **Equations** (v5): MathML read into one line (`MathLinear`) — fractions as
-  `a/b`, roots as `√(…)`, real scripts, combining accents. One it cannot draw
-  (a matrix or other table layout) is replaced **in place** by a note saying
-  so: "Equation not shown: it is too complex to display here." for a display
-  equation, a muted "[equation not shown]" inline. The TeX annotation never
-  reaches the page.
+- **Equations** (v6): drawn in two dimensions by `MathLayout` (TeX's
+  placement rules) in the serif face: fractions, roots, scripts, limits,
+  stretched delimiters, accents, braces, matrices, cases, aligned systems,
+  enclosures, prescripts. Display equations are centered and shrink to 70%
+  before scrolling sideways; inline math stays text when it is flat and is
+  one drawn formula in the line when it is stacked. A formula holding
+  MathML the layout does not know (`mlongdiv`, `mstack`, `mglyph`),
+  `merror`, or a forced line break is replaced **in place** by "Equation not
+  shown: it is too complex to display here." (display) or a muted
+  "[equation not shown]" (inline). No such formula occurs in the 1,656
+  equations of the seven math fixtures. The TeX annotation never reaches the
+  page; Wikipedia no longer sends one.
 - **The article H1 title**: absent from `action=parse&prop=text` by design;
   shown in the top bar.
 - **Citation apparatus**: markers removed (§2) + References dropped (§1);
@@ -265,10 +308,12 @@ everything else drops silently.*
    becomes a gray of the same darkness (`TableGrid.shade`); near-white
    neutrals are table chrome and stay unshaded. Glyph substitution is not
    needed.
-3. **"Not to be confused" hatnote carve-out** → **v5: implemented** (§2).
+3. **"Not to be confused" hatnote carve-out** → **v5: implemented** (§2);
+   **v6: widened** — every hatnote is shown, unlinked (Tyler, 2026-11-29).
 4. **Galleries** → **v5: kept**, as a vertical stack of figures with their
    captions — never a carousel.
-5. **Math** → **v5: superseded again.** Wikipedia now ships native MathML
+5. **Math** → **v6: drawn in two dimensions** (§9, §11). The v5 record
+   follows. **v5: superseded again.** Wikipedia now ships native MathML
    with no fallback image and no TeX, so the image question below is moot:
    equations are linearized (§9), and the ones that cannot be are replaced
    by a note in place. A 2D renderer is next round's work. The v4 record
@@ -302,16 +347,58 @@ everything else drops silently.*
 
 ---
 
+## 11. What still does not draw exactly (v6)
+
+Honest limits of the 2D layout, so nobody has to rediscover them:
+
+- **The face is a text serif, not a math font.** Glyphs come from Noto
+  Serif (`Typeface.SERIF`) with the phone's per-glyph fallback for the math
+  alphabets and arrows; spacing follows TeX, shapes do not match Latin
+  Modern exactly. Flat inline math is text, so a `|` is as wide as the
+  font sets it.
+- **Stretched shapes are drawn, not fonted.** Parentheses, brackets,
+  braces, bars, angle brackets, floor/ceiling, slashes, root signs,
+  over/underbraces, wide hats and tildes, and labelled arrows (→ ← ↔ ⟶ ⟵ ⟷
+  ⇒ ⟹ ⇌ ↦) are stroked; any other stretchy character (⇕, ⟦) is its glyph
+  scaled. Other labelled arrows (↪, ⇀) keep their natural width.
+- **Table spans are ignored** (`columnspan`/`rowspan` in MathML, from
+  `\multicolumn`), and `mlabeledtr` labels sit at the right.
+- **No line breaking inside a formula.** Display math shrinks to 70% and
+  scrolls; an inline formula wider than the line is scaled to fit. A
+  display equation inside a quote or a list item stands on its own line at
+  the text's size and follows the same shrink-then-scroll rule.
+- **What extraction keeps, the layout draws:** `MathLayout.supports` also
+  refuses a fraction or root without its two parts and nesting deeper than
+  64 levels, so those become notes at extraction rather than failing on
+  screen. Should a draw still fail, the note keeps the equation's number,
+  and inline it is the muted "[equation not shown]".
+- **Color is gray:** `mathcolor` terms are muted, like every color here.
+- **Equation numbers** are kept only where `{{NumBlk}}` sets them: the
+  last cell without math becomes the number at the right of the equation,
+  parenthesized as the page shows it ("(Eq.1)"), outside the sideways
+  scroll. An equation the layout cannot draw keeps its number in its note.
+  A number typed into the formula itself (`\tag`, an `mlabeledtr`) sits at
+  the right of its row, as above.
+- **Silently left out** (chrome, not content, so no note): edit links,
+  citation markers, the table of contents (the reader has its own), the
+  "(Redirected from …)" line, duplicate coordinates, and small inline icons
+  and flags.
+- **Readings for screen readers** are the one-line form; a table reads
+  token by token.
+
+---
+
 ## Audit checklist
 
 Cross-check this doc against code from the repo root:
 
 ```sh
-grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|HATNOTE_PREFIX|utm_|reference" \
+grep -nE "APPENDIX_IDS|CLUTTER_CLASSES|LINK_BOX_CLASSES|omissionFor|ambox|Inline-Template|utm_|reference" \
   tool/src/main/kotlin/dev/tyler/wiki/pipeline/ArticlePipeline.kt
 grep -nE "NON_ENTRY_CLASSES|NON_ARTICLE_NAMESPACES|isArticleLink" \
   tool/src/main/kotlin/dev/tyler/wiki/pipeline/DisambigParser.kt
-grep -nE "TRANSPARENT_CONTAINERS|INLINE_ELEMENTS|MAX_DEPTH|MIN_MEDIA_PX|Notices" \
+grep -nE "KNOWN|NOTATIONS" tool/src/main/kotlin/dev/tyler/wiki/math/MathLayout.kt
+grep -nE "TRANSPARENT_CONTAINERS|INLINE_ELEMENTS|MAX_DEPTH|MIN_MEDIA_PX|Notices|OmissionKind|BANNER_SKIP" \
   tool/src/main/kotlin/dev/tyler/wiki/model/ArticleDocument.kt
 grep -n "ALLOWED" tool/src/main/kotlin/dev/tyler/wiki/data/WikiApi.kt
 grep -n "RAW_SKIP_TAGS" \

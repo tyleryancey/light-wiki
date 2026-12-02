@@ -17,6 +17,14 @@ import dev.tyler.wiki.parser.HtmlNodes
  */
 object ArticlePipeline {
 
+    /**
+     * Tag of the marker left where something was dropped on purpose (an
+     * appendix section, a navigation box, a sidebar, a box of links), with
+     * `data-kind` and `data-label` attributes. Extraction turns runs of
+     * markers into one note in place, so nothing disappears unannounced.
+     */
+    const val OMITTED = "lw-omitted"
+
     private const val MAX_DEPTH = 256
 
     private val APPENDIX_IDS = setOf(
@@ -56,8 +64,10 @@ object ArticlePipeline {
 
     /**
      * Classes whose elements are dropped wholesale (exclusions §2). Galleries
-     * left this set when they began extracting as figures, and hatnotes moved
-     * to their own carve-out check ("Not to be confused" notes survive).
+     * left this set when they began extracting as figures; hatnotes and
+     * message boxes left it when they began showing as unlinked notes and
+     * banners. Navigation boxes, sidebars and boxes of links still drop, but
+     * leave an [OMITTED] marker behind ([omissionFor]).
      */
     private val CLUTTER_CLASSES = setOf(
         "mw-editsection",
@@ -67,9 +77,9 @@ object ArticlePipeline {
         "mw-empty-elt",
         "noprint",
         "toc",
-        "dablink",
         "redirectMsg",
         "sidebar",
+        "portalbox",
         "mw-cite-backlink", // the "^" jump-back link at the head of every kept note
         // Coordinates print twice (degrees-minutes-seconds, then decimal); the
         // page's TemplateStyles hide the second copy, and the lexer drops
@@ -91,7 +101,10 @@ object ArticlePipeline {
             for (child in el.children) {
                 if (child is Element && isHeading2Container(child)) {
                     dropping = isAppendixHeading(child)
-                    if (dropping) continue
+                    if (dropping) {
+                        kept.add(marker("section", HtmlNodes.headingOf(child)?.let(::visibleText).orEmpty()))
+                        continue
+                    }
                 }
                 if (!dropping) kept.add(child)
             }
@@ -198,45 +211,77 @@ object ArticlePipeline {
         rebuild(root, 0) { el, depth, recurse ->
             el.copy(
                 children = el.children.mapNotNull { child ->
-                    if (child is Element && isClutter(child)) null else recurse(child, depth + 1)
+                    if (child is Element && isClutter(child)) omissionFor(child) else recurse(child, depth + 1)
                 },
             )
         }
 
     private fun isClutter(el: Element): Boolean {
         val classes = el.classes
-        // Hatnote carve-out: "Not to be confused" notes orient rather than
-        // navigate, so they alone survive.
-        if ("hatnote" in classes) return !startsWithOrientingPrefix(el)
+        // Hatnotes ("Main article: …", "For other uses, see …") and article
+        // message boxes are shown, links stripped; "metadata" would drop them.
+        if ("hatnote" in classes || "dablink" in classes || "ambox" in classes) return false
+        // Inline maintenance tags ("[citation needed]", "[dead link]") are
+        // "noprint", but they say something about the sentence they follow.
+        if ("Inline-Template" in classes) return false
         if (classes.any { it in CLUTTER_CLASSES }) return true
         return el.name == "sup" && "reference" in classes
     }
 
-    private const val HATNOTE_PREFIX = "Not to be confused"
+    /** The marker a dropped element leaves behind, when it had a visible presence on the page. */
+    private fun omissionFor(el: Element): Element? {
+        val classes = el.classes
+        return when {
+            "sidebar" in classes || "vertical-navbox" in classes -> marker("sidebar", sidebarTitle(el))
+            "navbox" in classes -> marker("navbox", firstWithClass(el) { it == "navbox-title" }?.let(::visibleText).orEmpty())
+            classes.any { it in LINK_BOX_CLASSES } -> marker("links", "")
+            else -> null
+        }
+    }
 
-    /**
-     * Bounded prefix probe: walks the subtree in document order but reads
-     * only enough characters to decide — never materializes the whole text.
-     * Leading whitespace is skipped; interior runs collapse to one space so
-     * the prefix may span node boundaries.
-     */
-    private fun startsWithOrientingPrefix(el: Element): Boolean {
-        val sb = StringBuilder(HATNOTE_PREFIX.length + 1)
+    /** Sister-project and portal boxes: a box of links, noted as such. */
+    private val LINK_BOX_CLASSES = setOf("side-box", "sistersitebox", "portalbox")
+
+    private fun marker(kind: String, label: String): Element =
+        Element(OMITTED, mapOf("data-kind" to kind, "data-label" to label))
+
+    /** "Part of a series on" + "Pollution", the way the sidebar heads itself. */
+    private fun sidebarTitle(el: Element): String {
+        val pre = firstWithClass(el) { it == "sidebar-pretitle" }?.let(::visibleText).orEmpty()
+        val title = firstWithClass(el) { it.startsWith("sidebar-title") }?.let(::visibleText).orEmpty()
+        return listOf(pre, title).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    private fun firstWithClass(root: Element, test: (String) -> Boolean): Element? =
+        HtmlNodes.findFirst(root) { e -> e.classes.any(test) }
+
+    /** Classes whose text is chrome, not a title: edit links, the v·t·e navbar. */
+    private val CHROME_CLASSES = setOf("mw-editsection", "navbar", "noprint", "mw-empty-elt")
+
+    /** [el]'s visible text, chrome skipped, whitespace collapsed. */
+    private fun visibleText(el: Element): String {
+        val sb = StringBuilder()
         val stack = ArrayDeque<HtmlNode>()
-        for (i in el.children.indices.reversed()) stack.addLast(el.children[i])
+        stack.addLast(el)
         while (stack.isNotEmpty()) {
             when (val n = stack.removeLast()) {
-                is TextNode -> for (c in n.text) {
-                    val ch = if (c.isWhitespace()) ' ' else c
-                    if (ch == ' ' && (sb.isEmpty() || sb.last() == ' ')) continue
-                    sb.append(ch)
-                    if (sb.length >= HATNOTE_PREFIX.length) return sb.startsWith(HATNOTE_PREFIX)
+                is TextNode -> sb.append(n.text)
+                is Element -> if (n.classes.none { it in CHROME_CLASSES }) {
+                    // A line break or block boundary separates words ("series about" / "Abraham Lincoln").
+                    if (n.name in WORD_BREAKS) {
+                        sb.append(' ')
+                        stack.addLast(TextNode(" ")) // popped after the children: a break on both sides
+                    }
+                    for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
                 }
-                is Element -> for (i in n.children.indices.reversed()) stack.addLast(n.children[i])
             }
         }
-        return false
+        return sb.toString().replace(WHITESPACE, " ").trim()
     }
+
+    private val WHITESPACE = Regex("\\s+")
+
+    private val WORD_BREAKS = setOf("br", "div", "p", "li", "td", "th", "tr", "dt", "dd")
 
     /**
      * Passes 2-4 applied per node in pass order: anchor unwrap first (so an
@@ -268,7 +313,7 @@ object ArticlePipeline {
                         ?.takeUnless(::isClutter)?.let(out::add)
                 }
                 child.name == "img" -> if (!isClutter(child)) out.add(fixImg(child))
-                isClutter(child) -> {}
+                isClutter(child) -> omissionFor(child)?.let(out::add)
                 depth > MAX_DEPTH -> out.add(fixMediaAttrs(child).copy(children = emptyList()))
                 else -> out.add(fixMediaAttrs(child).copy(children = fusedChildren(child.children, depth + 1)))
             }

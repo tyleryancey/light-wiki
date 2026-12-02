@@ -1,5 +1,6 @@
 package dev.tyler.wiki.model
 
+import dev.tyler.wiki.parser.HtmlNodes
 import dev.tyler.wiki.parser.HtmlTree
 import dev.tyler.wiki.pipeline.ArticlePipeline
 import kotlin.test.Test
@@ -198,10 +199,10 @@ class ArticleDocumentTest {
     }
 
     @Test
-    fun `figure without img is dropped`() {
+    fun `figure without media leaves a note, not an orphan caption`() {
         val doc = extract("<figure><figcaption>orphan</figcaption></figure><p>x</p>")
-        assertEquals(1, doc.blocks.size)
-        assertTrue(doc.blocks.single() is Block.Paragraph)
+        assertEquals(listOf("Omission", "Paragraph"), doc.blocks.map { it::class.simpleName })
+        assertFalse("orphan" in allText(doc))
     }
 
     // --- Infobox ---
@@ -375,7 +376,7 @@ class ArticleDocumentTest {
     // --- Hatnotes, galleries, media ---
 
     @Test
-    fun `not-to-be-confused hatnotes survive as notes, other hatnotes drop`() {
+    fun `every hatnote survives as a plain note`() {
         val doc = extract(
             """
             <div role="note" class="hatnote navigation-not-searchable">Not to be confused with <a href="/wiki/Mercury_(planet)">Mercury (planet)</a>.</div>
@@ -384,7 +385,11 @@ class ArticleDocumentTest {
             """.trimIndent(),
         )
         assertEquals(
-            listOf(Block.Hatnote(listOf(InlineSpan("Not to be confused with Mercury (planet)."))), Block.Paragraph(listOf(InlineSpan("Body.")))),
+            listOf(
+                Block.Hatnote(listOf(InlineSpan("Not to be confused with Mercury (planet)."))),
+                Block.Hatnote(listOf(InlineSpan("Main article: History of mercury"))),
+                Block.Paragraph(listOf(InlineSpan("Body."))),
+            ),
             doc.blocks,
         )
     }
@@ -556,6 +561,10 @@ class ArticleDocumentTest {
     private val matrix =
         """<math class="mwe-math-element mwe-math-element-block" display="block"><mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr></mtable><mo>)</mo></mrow></math>"""
 
+    /** Long division: MathML the reader does not draw. */
+    private val longDivision =
+        """<math class="mwe-math-element mwe-math-element-block" display="block"><mlongdiv><mn>3</mn><mn>435</mn><mn>145</mn></mlongdiv></math>"""
+
     private fun allText(doc: ArticleDocument): String = doc.blocks.joinToString("\n") { block ->
         when (block) {
             is Block.Paragraph -> block.spans.joinToString("") { it.text }
@@ -589,9 +598,25 @@ class ArticleDocumentTest {
 
     @Test
     fun `an equation that cannot be drawn leaves a note saying so`() {
-        val doc = extract("<p>Consider</p><dl><dd>$matrix</dd></dl><p>next.</p>")
+        val doc = extract("<p>Consider</p><dl><dd>$longDivision</dd></dl><p>next.</p>")
         assertEquals(Block.Notice(Notices.EQUATION), doc.blocks[1])
         assertEquals(3, doc.blocks.size)
+    }
+
+    @Test
+    fun `a matrix becomes a two-dimensional equation`() {
+        val doc = extract("<p>Consider</p><dl><dd>$matrix</dd></dl><p>next.</p>")
+        val eq = doc.blocks[1] as Block.Equation
+        assertTrue(eq.formula.display)
+        assertEquals("mtable", HtmlNodes.findFirst(eq.formula.element) { it.name == "mtable" }?.name)
+        assertEquals("( 1 0 )", eq.formula.text, "tables read cell by cell")
+    }
+
+    @Test
+    fun `display equations carry a formula and a one-line reading`() {
+        val eq = extract("<dl><dd>$emc2</dd></dl>").blocks.single() as Block.Equation
+        assertEquals("E = mc2", eq.formula.text)
+        assertTrue(eq.spans.all { it.math }, "the reading is set in the math face")
     }
 
     @Test
@@ -604,11 +629,45 @@ class ArticleDocumentTest {
 
     @Test
     fun `inline math that cannot be drawn becomes a muted bracketed note`() {
-        val inline = matrix.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
-        val doc = extract("<p>The matrix $inline is singular.</p>")
+        val inline = longDivision.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
+        val doc = extract("<p>The division $inline is exact.</p>")
         val spans = (doc.blocks.single() as Block.Paragraph).spans
-        assertEquals("The matrix [equation not shown] is singular.", spans.joinToString("") { it.text })
+        assertEquals("The division [equation not shown] is exact.", spans.joinToString("") { it.text })
         assertTrue(spans.single { it.text == Notices.INLINE_EQUATION }.muted)
+    }
+
+    @Test
+    fun `flat inline math is set in the math face and stays text`() {
+        val doc = extract(
+            """<p>Where <math class="mwe-math-element mwe-math-element-inline"><msup><mi>x</mi><mn>2</mn></msup></math> holds.</p>""",
+        )
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertTrue(spans.filter { it.text.trim() == "x" || it.text == "2" }.all { it.math && it.formula == null })
+        assertFalse(spans.single { it.text.startsWith("Where") }.math)
+    }
+
+    @Test
+    fun `math written with the math and mvar templates is set in the math face too`() {
+        val doc = extract(
+            """<p>A <span class="texhtml">2 × 3</span> matrix times <span class="texhtml mvar" style="font-style:italic;">c</span>.</p>""",
+        )
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertTrue(spans.single { it.text == "2 × 3" }.math)
+        val c = spans.single { it.text == "c" }
+        assertTrue(c.math && c.italic, "mvar is an italic variable")
+        assertFalse(spans.first().math)
+    }
+
+    @Test
+    fun `stacked inline math becomes one drawn formula in the sentence`() {
+        val inline = matrix.replace("mwe-math-element-block", "mwe-math-element-inline").replace(""" display="block"""", "")
+        val frac = """<math class="mwe-math-element mwe-math-element-inline"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"""
+        val doc = extract("<p>Take $frac of the matrix $inline here.</p>")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        val formulas = spans.mapNotNull { it.formula }
+        assertEquals(2, formulas.size)
+        assertTrue(formulas.none { it.display })
+        assertEquals("Take a/b of the matrix ( 1 0 ) here.", spans.joinToString("") { it.text })
     }
 
     @Test
@@ -633,10 +692,268 @@ class ArticleDocumentTest {
         assertTrue(doc.blocks.single() is Block.Equation)
     }
 
+    // --- Maintenance tags and equation numbers ---
+
+    @Test
+    fun `inline maintenance tags are kept as muted superscript marks`() {
+        val doc = extract("""<p>Mercury is toxic.<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">&#91;<i><a href="/wiki/Wikipedia:Citation_needed"><span title="This claim needs references. (May 2026)">citation needed</span></a></i>&#8202;&#93;</sup> More.</p>""")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        val tag = spans.filter { it.muted }
+        assertEquals("[citation needed\u200A]", tag.joinToString("") { it.text })
+        assertTrue(tag.all { it.script == Script.SUPER })
+        assertFalse(spans.first().muted, "the sentence itself is not muted")
+        assertTrue(spans.last().text.endsWith("More."))
+    }
+
+    @Test
+    fun `maintenance tags in plain-text places read as brackets, not carets`() {
+        val doc = extract("""<table><tr><th>Claim</th></tr><tr><td>Toxic<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">&#91;<i><a href="/wiki/Wikipedia:Citation_needed"><span title="This claim needs references. (May 2026)">citation needed</span></a></i>&#8202;&#93;</sup></td></tr></table>""")
+        val cell = (doc.blocks.single() as Block.Table).rows[1][0].text
+        assertEquals("Toxic[citation needed\u200A]", cell)
+    }
+
+    @Test
+    fun `numbered equations keep their number beside them`() {
+        val doc = extract(
+            """<table role="presentation" class="numblk"><tbody><tr><td class="nowrap"><p>$emc2</p></td><td></td>""" +
+                """<td class="nowrap"><span id="math_Eq.1" class="reference nourlexpansion" style="font-weight:bold;">Eq.1</span></td></tr></tbody></table>""",
+        )
+        val eq = doc.blocks.single() as Block.Equation
+        assertEquals("(Eq.1)", eq.label)
+    }
+
+    @Test
+    fun `an equation number already in parentheses is not wrapped twice`() {
+        val doc = extract(
+            """<table class="numblk"><tr><td></td><td>$emc2</td><td class="nowrap"><b>(2.1)</b></td></tr></table>""",
+        )
+        assertEquals("(2.1)", (doc.blocks.single() as Block.Equation).label)
+    }
+
+    @Test
+    fun `display equations outside a numbered block have no number`() {
+        assertNull((extract("<dl><dd>$emc2</dd></dl>").blocks.single() as Block.Equation).label)
+    }
+
+    // --- Display math outside paragraphs ---
+
+    /** One step of the Gauss–Legendre iteration, as the Pi article quotes it. */
+    private val gaussLegendre =
+        """<math display="block"><mrow><msub><mi>a</mi><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo>""" +
+            """<mfrac><mrow><msub><mi>a</mi><mi>n</mi></msub><mo>+</mo><msub><mi>b</mi><mi>n</mi></msub></mrow><mn>2</mn></mfrac></mrow></math>"""
+
+    @Test
+    fun `display math in a blockquote keeps its display layout`() {
+        val doc = extract("<blockquote><p>Iterate:</p>$gaussLegendre</blockquote>")
+        val formula = (doc.blocks.single() as Block.Blockquote).spans.mapNotNull { it.formula }.single()
+        assertTrue(formula.display)
+    }
+
+    @Test
+    fun `display math in a list item keeps its display layout`() {
+        val doc = extract("<ul><li>Then $gaussLegendre until done.</li></ul>")
+        val formula = (doc.blocks.single() as Block.ListBlock).items.single().spans.mapNotNull { it.formula }.single()
+        assertTrue(formula.display)
+    }
+
+    @Test
+    fun `stacked inline math stays inline`() {
+        val doc = extract("<p>Here ${gaussLegendre.replace(" display=\"block\"", "")} holds.</p>")
+        val formula = (doc.blocks.single() as Block.Paragraph).spans.mapNotNull { it.formula }.single()
+        assertFalse(formula.display)
+    }
+
+    // --- What the reader leaves out says so ---
+
+    @Test
+    fun `sections without a name are counted, not lost from the sentence`() {
+        val lines = Omissions.lines(listOf(Omitted(OmissionKind.SECTION, "Notes"), Omitted(OmissionKind.SECTION, "")))
+        assertEquals(listOf("2 sections aren't shown in this reader."), lines)
+    }
+
+    @Test
+    fun `a gallery box with nothing the reader can show leaves a note`() {
+        val doc = extract(
+            """<ul class="gallery"><li class="gallerybox"><div class="thumb"><video width="220" height="124">""" +
+                """<source src="https://upload.wikimedia.org/v.webm"></video></div><div class="gallerytext">Launch</div></li></ul>""",
+        )
+        assertEquals(listOf("A video isn't shown in this reader."), (doc.blocks.single() as Block.Omission).lines)
+    }
+
+    @Test
+    fun `a gallery box holding a sound plays it`() {
+        val doc = extract(
+            """<ul class="gallery"><li class="gallerybox"><div class="thumb"><audio>""" +
+                """<source src="https://upload.wikimedia.org/a.mp3" type="audio/mpeg"></audio></div><div class="gallerytext">Call</div></li></ul>""",
+        )
+        assertTrue(doc.blocks.single() is Block.Audio, doc.blocks.toString())
+    }
+
+    @Test
+    fun `a box dropped from inside a paragraph is noted in place`() {
+        val doc = extract("""<p>See <div class="navbox"><div class="navbox-title">Moons</div></div> here.</p>""")
+        val spans = (doc.blocks.single() as Block.Paragraph).spans
+        assertEquals("[A navigation box isn't shown in this reader.]", spans.filter { it.muted }.joinToString("") { it.text })
+        assertTrue(spans.last().text.endsWith("here."))
+    }
+
+    private fun omission(doc: ArticleDocument): Block.Omission = doc.blocks.filterIsInstance<Block.Omission>().single()
+
+    @Test
+    fun `adjacent dropped sections share one note`() {
+        val doc = extract(
+            """
+            <p>Body.</p>
+            <h2 id="See_also">See also</h2><ul><li>x</li></ul>
+            <h2 id="References">References</h2><ol><li>r</li></ol>
+            <h2 id="External_links">External links</h2><ul><li>e</li></ul>
+            """.trimIndent(),
+        )
+        assertEquals(listOf("Paragraph", "Omission"), doc.blocks.map { it::class.simpleName })
+        assertEquals(
+            listOf("The See also, References and External links sections aren't shown in this reader."),
+            omission(doc).lines,
+        )
+    }
+
+    @Test
+    fun `a single dropped section reads in the singular`() {
+        val doc = extract("<p>Body.</p><h2 id=\"References\">References</h2><ol><li>r</li></ol>")
+        assertEquals(listOf("The References section isn't shown in this reader."), omission(doc).lines)
+    }
+
+    @Test
+    fun `a dropped section between kept ones is noted where it was`() {
+        val doc = extract(
+            "<h2 id=\"A\">A</h2><p>a</p><h2 id=\"See_also\">See also</h2><ul><li>x</li></ul><h2 id=\"Notes\">Notes</h2><p>n</p>",
+        )
+        assertEquals(listOf("Heading", "Paragraph", "Omission", "Heading", "Paragraph"), doc.blocks.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `navigation boxes are counted and sidebars named`() {
+        val nav = """<div class="navbox"><table><tr><th class="navbox-title">T</th></tr><tr><td>n</td></tr></table></div>"""
+        val doc = extract(
+            """
+            <table class="sidebar"><tbody><tr><td class="sidebar-pretitle">Part of a series on</td></tr>
+            <tr><th class="sidebar-title-with-pretitle">Pollution</th></tr><tr><td>s</td></tr></tbody></table>
+            <p>Body.</p>
+            $nav
+            $nav
+            $nav
+            """.trimIndent(),
+        )
+        val notes = doc.blocks.filterIsInstance<Block.Omission>()
+        assertEquals(listOf("Omission", "Paragraph", "Omission"), doc.blocks.map { it::class.simpleName })
+        assertEquals(listOf("The sidebar “Part of a series on Pollution” isn't shown in this reader."), notes[0].lines)
+        assertEquals(listOf("3 navigation boxes aren't shown in this reader."), notes[1].lines)
+    }
+
+    @Test
+    fun `adjacent sidebars are named together`() {
+        val bar = { t: String -> """<table class="sidebar"><tbody><tr><th class="sidebar-title">$t</th></tr><tr><td>s</td></tr></tbody></table>""" }
+        val doc = extract("<p>a</p>${bar("Anarchism")}${bar("Individualism")}<p>b</p>")
+        assertEquals(
+            listOf("The sidebars “Anarchism” and “Individualism” aren't shown in this reader."),
+            omission(doc).lines,
+        )
+    }
+
+    @Test
+    fun `different kinds left out together get one line each`() {
+        val doc = extract(
+            """
+            <p>Body.</p>
+            <div class="navbox"><table><tr><th class="navbox-title">T</th></tr></table></div>
+            <h2 id="References">References</h2><ol><li>r</li></ol>
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                "A navigation box isn't shown in this reader.",
+                "The References section isn't shown in this reader.",
+            ),
+            omission(doc).lines,
+        )
+    }
+
+    @Test
+    fun `an unknown block with visible content is noted, an empty one is not`() {
+        val doc = extract("<p>Before.</p><widget>Some interactive thing</widget><link rel=\"x\"><meta name=\"y\"><p>After.</p>")
+        assertEquals(listOf("Paragraph", "Omission", "Paragraph"), doc.blocks.map { it::class.simpleName })
+        assertEquals(listOf("Part of the article here isn't shown in this reader."), omission(doc).lines)
+    }
+
+    @Test
+    fun `charts are named as such`() {
+        val chart = extract("<p>a</p><svg><text>Revenue</text></svg><p>b</p>")
+        assertEquals(listOf("A chart isn't shown in this reader."), omission(chart).lines)
+    }
+
+    @Test
+    fun `a timeline drawn as an image shows as a figure, one without is noted`() {
+        val drawn = extract(
+            "<p>a</p><div class=\"timeline-wrapper\"><map name=\"m\"></map><img usemap=\"#m\" src=\"//upload.wikimedia.org/wikipedia/en/timeline/t.png\"></div><p>b</p>",
+        )
+        assertEquals("https://upload.wikimedia.org/wikipedia/en/timeline/t.png", (drawn.blocks[1] as Block.Figure).src)
+        val missing = extract("<p>a</p><div class=\"timeline-wrapper\"><map name=\"m\"></map></div><p>b</p>")
+        assertEquals(listOf("A timeline isn't shown in this reader."), omission(missing).lines)
+    }
+
+    @Test
+    fun `media that cannot be played is noted`() {
+        val doc = extract(
+            "<p>a</p><figure><video width=\"320\"><source src=\"https://upload.wikimedia.org/v.webm\"></video><figcaption>Launch</figcaption></figure><p>b</p>",
+        )
+        assertEquals(listOf("A video isn't shown in this reader."), omission(doc).lines)
+    }
+
+    @Test
+    fun `message boxes become banners without their call to action`() {
+        val doc = extract(
+            """
+            <table class="box-Technical plainlinks metadata ambox ambox-style" role="presentation"><tbody><tr>
+            <td class="mbox-image"><img src="//thumb.wikimedia.org/a.png" width="40" height="40"></td>
+            <td class="mbox-text"><div class="mbox-text-span">This article <b>may be too technical</b>.<span class="hide-when-compact"> Please <a href="/e">help improve it</a>.</span> <span class="date-container"><i>(<span class="date">November 2025</span>)</i></span><span class="hide-when-compact"><i> (<small>Learn how and when to remove this message</small>)</i></span></div></td>
+            </tr></tbody></table>
+            <p>Body.</p>
+            """.trimIndent(),
+        )
+        val banner = doc.blocks.first() as Block.Banner
+        assertEquals("This article may be too technical. (November 2025)", banner.spans.joinToString("") { it.text })
+        assertTrue(banner.spans.any { it.bold })
+    }
+
+    @Test
+    fun `pointer hatnotes are shown as plain text`() {
+        val doc = extract("""<div class="hatnote">Main article: <a href="/wiki/Fourier_series">Fourier series</a></div><p>Body.</p>""")
+        val note = doc.blocks.first() as Block.Hatnote
+        assertEquals("Main article: Fourier series", note.spans.joinToString("") { it.text })
+    }
+
+    @Test
+    fun `preformatted text keeps its lines and spaces`() {
+        val doc = extract("<pre>  10 PRINT \"HI\"\n  20 GOTO 10</pre>")
+        assertEquals(Block.Preformatted("  10 PRINT \"HI\"\n  20 GOTO 10"), doc.blocks.single())
+    }
+
+    @Test
+    fun `horizontal rules become dividers`() {
+        val doc = extract("<p>a</p><hr><p>b</p>")
+        assertEquals(listOf("Paragraph", "Divider", "Paragraph"), doc.blocks.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `line breaks inside a paragraph are kept`() {
+        val doc = extract("<p>Four score and seven years ago<br>our fathers brought forth<br/> <br>on this continent</p>")
+        val text = (doc.blocks.single() as Block.Paragraph).spans.joinToString("") { it.text }
+        assertEquals("Four score and seven years ago\nour fathers brought forth\non this continent", text)
+    }
+
     // --- Unknowns & containers ---
 
     @Test
-    fun `unknown blocks drop silently but transparent containers recurse`() {
+    fun `unknown blocks are noted and transparent containers recurse`() {
         val doc = extract(
             """
             <div class="mw-parser-output">
@@ -646,8 +963,11 @@ class ArticleDocumentTest {
             </div>
             """.trimIndent(),
         )
-        assertEquals(1, doc.blocks.size)
-        assertEquals(listOf(InlineSpan("nested para")), (doc.blocks[0] as Block.Paragraph).spans)
+        assertEquals(listOf("Omission", "Paragraph", "Omission"), doc.blocks.map { it::class.simpleName })
+        assertEquals(listOf(InlineSpan("nested para")), (doc.blocks[1] as Block.Paragraph).spans)
+        assertEquals(listOf("Part of the article here isn't shown in this reader."), (doc.blocks[0] as Block.Omission).lines)
+        assertEquals(listOf("An audio clip isn't shown in this reader."), (doc.blocks[2] as Block.Omission).lines)
+        assertFalse("ASIDE_NOISE" in allText(doc))
     }
 
     @Test

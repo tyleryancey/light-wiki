@@ -5,6 +5,7 @@ import dev.tyler.wiki.parser.HtmlNodes
 import dev.tyler.wiki.parser.HtmlTree
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -124,5 +125,12 @@ class MathLinearTest {
         }
         assertEquals(736, rendered + tables)
         assertTrue(rendered > 650, "most of Fourier's equations render: $rendered of 736")
+    }
+
+    @Test
+    fun `letters already styled by their code point are not slanted again`() {
+        val spans = MathLinear.spans(math("<math><mi>𝐅</mi><mo>=</mo><mi>m</mi></math>"))!!
+        assertFalse(spans.first { "𝐅" in it.text }.italic)
+        assertTrue(spans.first { it.text == "m" }.italic)
     }
 }

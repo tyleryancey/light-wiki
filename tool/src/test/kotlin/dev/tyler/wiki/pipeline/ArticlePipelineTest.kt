@@ -305,7 +305,7 @@ class ArticlePipelineTest {
     }
 
     @Test
-    fun `drops hatnote and dablink and redirect message`() {
+    fun `keeps hatnotes and dablinks but drops the redirect message`() {
         val out = process(
             """
             <div class="hatnote">For other uses, see X.</div>
@@ -315,8 +315,8 @@ class ArticlePipelineTest {
             """.trimIndent(),
         )
         val text = flatText(out)
-        assertFalse("For other uses" in text, "hatnote dropped")
-        assertFalse("DABLINK_TEXT" in text)
+        assertTrue("For other uses, see X." in text, "pointer notes are shown, unlinked")
+        assertTrue("DABLINK_TEXT" in text)
         assertFalse("REDIRECT_TEXT" in text)
         assertTrue("BODY_TEXT" in text)
     }
@@ -427,18 +427,108 @@ class ArticlePipelineTest {
     }
 
     @Test
-    fun `not-to-be-confused hatnotes survive while other hatnotes drop`() {
+    fun `every hatnote survives, links stripped`() {
         val out = process(
             """
             <div class="hatnote">Not to be confused with <a href="/wiki/Y">Y</a>.</div>
-            <div class="hatnote">For other uses, see X.</div>
+            <div class="hatnote">Main article: <a href="/wiki/Z">Z</a></div>
             <p>BODY_TEXT</p>
             """.trimIndent(),
         )
         val text = flatText(out)
-        assertTrue("Not to be confused with Y" in text, "orienting hatnote kept")
-        assertFalse("For other uses" in text, "navigating hatnote dropped")
+        assertTrue("Not to be confused with Y" in text)
+        assertTrue("Main article: Z" in text)
+        assertEquals(emptyList(), elementsNamed(out, "a"))
     }
+
+    @Test
+    fun `inline maintenance tags survive while other print-hidden chrome drops`() {
+        val out = process(
+            """<p>Toxic.<sup class="noprint Inline-Template Template-Fact" style="white-space:nowrap;">&#91;<i><a href="/wiki/Wikipedia:Citation_needed"><span title="This claim needs references. (May 2026)">citation needed</span></a></i>&#8202;&#93;</sup> <span class="noprint">NOPRINT_CHROME</span></p>""",
+        )
+        val text = flatText(out)
+        assertTrue("[citation needed" in text, text)
+        assertFalse("NOPRINT_CHROME" in text)
+        assertEquals(emptyList(), elementsNamed(out, "a"))
+    }
+
+    // --- Omission markers: what is left out says so, in place ---
+
+    private fun omissions(root: dev.tyler.wiki.parser.HtmlNode): List<Pair<String?, String?>> =
+        elementsNamed(root, ArticlePipeline.OMITTED).map { it.attrs["data-kind"] to it.attrs["data-label"] }
+
+    @Test
+    fun `a dropped appendix section leaves a marker naming it`() {
+        val out = process(
+            """
+            <p>Body.</p>
+            <div class="mw-heading mw-heading2"><h2 id="See_also">See also</h2><span class="mw-editsection">[edit]</span></div>
+            <ul><li>SEE_ALSO_ITEM</li></ul>
+            <div class="mw-heading mw-heading2"><h2 id="References">References</h2></div>
+            <ol><li>REF</li></ol>
+            <div class="mw-heading mw-heading2"><h2 id="External_links">External <i>links</i></h2></div>
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf("section" to "See also", "section" to "References", "section" to "External links"),
+            omissions(out),
+        )
+        assertFalse("SEE_ALSO_ITEM" in flatText(out))
+    }
+
+    @Test
+    fun `a navigation box leaves a marker with its title`() {
+        val out = process(
+            """
+            <p>Body.</p>
+            <div role="navigation" class="navbox"><table><tr><th class="navbox-title">Chemical <a href="/x">elements</a></th></tr>
+            <tr><td>NAV_ITEMS</td></tr></table></div>
+            """.trimIndent(),
+        )
+        assertEquals(listOf("navbox" to "Chemical elements"), omissions(out))
+        assertFalse("NAV_ITEMS" in flatText(out))
+    }
+
+    @Test
+    fun `a series sidebar leaves a marker with its pretitle and title`() {
+        val out = process(
+            """
+            <table class="sidebar nomobile"><tbody>
+              <tr><td class="sidebar-pretitle">Part of a series on</td></tr>
+              <tr><th class="sidebar-title-with-pretitle">Pollution</th></tr>
+              <tr><td>SIDEBAR_NAV_CONTENT</td></tr>
+            </tbody></table>
+            <p>BODY_TEXT</p>
+            """.trimIndent(),
+        )
+        assertEquals(listOf("sidebar" to "Part of a series on Pollution"), omissions(out))
+        assertFalse("SIDEBAR_NAV_CONTENT" in flatText(out))
+    }
+
+    @Test
+    fun `boxes of links to other projects leave a marker`() {
+        val out = process(
+            """<div class="side-box metadata side-box-right"><div class="side-box-text">Wikimedia Commons has media related to X.</div></div><p>B</p>""",
+        )
+        assertEquals(listOf("links" to ""), omissions(out))
+    }
+
+    @Test
+    fun `article message boxes survive the pipeline`() {
+        val out = process(
+            """
+            <table class="box-Technical plainlinks metadata ambox ambox-style" role="presentation"><tbody><tr>
+            <td class="mbox-image"><img src="//thumb.wikimedia.org/a.png" width="40" height="40"></td>
+            <td class="mbox-text"><div class="mbox-text-span">This article <b>may be too technical</b>.<span class="hide-when-compact"> Please help improve it.</span></div></td>
+            </tr></tbody></table>
+            <p>BODY</p>
+            """.trimIndent(),
+        )
+        val text = flatText(out)
+        assertTrue("may be too technical" in text)
+        assertTrue(omissions(out).isEmpty())
+    }
+
 
     @Test
     fun `citation backlink carets are removed from kept notes`() {

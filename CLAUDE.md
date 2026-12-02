@@ -59,29 +59,35 @@ tool/src/main/kotlin/dev/tyler/wiki/
              SnippetText.kt         search-snippet strip + ellipsis (port)
              ErrorMessages.kt       exception → calm copy (port)
   model/     Blocks.kt              the block vocabulary: Heading(2..6) · Paragraph(spans) · ListBlock(any depth) ·
-                                    Blockquote · Hatnote · Figure(src,w,h,caption,kind,marker) · Audio ·
-                                    InfoboxCard(entries) · Table(cells with spans + shade) · Equation · Notice
-                                    ← pure JVM, the renderer's entire input
-             ArticleDocument.kt     extraction: tree → blocks, plus `figures` (zoom order)
-             MathLinear.kt          MathML → one line with real scripts; null when it cannot be drawn
+                                    Blockquote · Hatnote · Banner · Figure(src,w,h,caption,kind,marker) · Audio ·
+                                    InfoboxCard(entries) · Table(cells with spans + shade) · Equation(formula) ·
+                                    Preformatted · Divider · Notice · Omission(items)
+                                    ← pure JVM, the renderer's entire input; spans may carry a Formula
+             ArticleDocument.kt     extraction: tree → blocks, plus `figures` (zoom order); omission notes
+             MathLinear.kt          MathML → one line with real scripts (flat inline math, readings)
              TableGrid.kt           span expansion, shared column widths, color → gray
+  math/      MathLayout.kt          MathML → MathBox: TeX's Appendix G placement (fractions, scripts, limits,
+                                    radicals, stretchy fences, accents, braces, tables)   ← pure JVM
+             MathBox.kt / Shapes.kt draw ops (glyph, rule, stroke) and the stroked shapes that stretch
   ui/        SearchScreen/VM, DisambiguationScreen/VM, ArticleScreen/VM (+ contents overlay)
              ZoomOverlay.kt / ZoomMath.kt   full-screen pictures: pager over `figures`, pinch/pan/double-tap
              ScalePreference.kt     A/A size: read from disk once, then moved only by the reader
              GlyphPainter.kt        "a"/"A" as painters, so the bar buttons keep their spoken labels
-             render/BlockRenderer.kt   Block → Compose (AnnotatedString spans incl. scripts, table Layout)
+             render/BlockRenderer.kt   Block → Compose (AnnotatedString spans incl. scripts and inline
+                                       formulas, table Layout, display equations, omission notes)
+             render/MathRender.kt      PaintMetrics (Noto Serif via Typeface.SERIF) + MathCanvas
              render/RenderPlan.kt      blocks → lazy items; contents jump arithmetic   ← pure JVM
              render/ArticleAudio.kt    tap-to-play through the SDK player (attached; allowlist asserted)
              render/Images.kt          OkHttp fetch → BitmapFactory.decodeStream → ImageBitmap,
                                        saturation-0 ColorFilter (grayscale), bounded in-memory cache,
                                        16 MB disk HTTP cache, aspect-ratio placeholder, drop-figure-on-failure
-tool/src/test/kotlin/...              parser/, pipeline/, model/ tests — the pure-JVM gate (kotlin.test)
+tool/src/test/kotlin/...              parser/, pipeline/, model/, math/ tests — the pure-JVM gate (kotlin.test)
 tool/src/test/resources/fixtures/     captured API JSON + article HTML, attributed (CC BY-SA), scan-vetted
 ```
 
 Two structural rules that govern every milestone:
 
-- **Pure-JVM gate:** `parser/`, `pipeline/`, `model/`, plus `SnippetText`/`ErrorMessages`, import nothing `android.*`/`androidx.*` and are fully green under `:tool:testDebugUnitTest` **before any screen exists**.
+- **Pure-JVM gate:** `parser/`, `pipeline/`, `model/`, `math/`, plus `SnippetText`/`ErrorMessages`, import nothing `android.*`/`androidx.*` and are fully green under `:tool:testDebugUnitTest` **before any screen exists**.
 - **Renderer seam survives:** `ArticleDocument → Compose` mapping lives in `ui/render/`; nothing above it knows about Compose.
 
 **Network contract:** base `https://en.wikipedia.org/w/api.php`, `formatversion=2`, GET only — (1) `action=query&list=search&srsearch=<q>&srlimit=20`; (2) `action=query&prop=pageprops&ppprop=disambiguation&redirects=1&titles=<t>`; (3) `action=parse&prop=text&redirects=1&page=<t>`. Plus image and audio GETs to `upload.wikimedia.org`, `thumb.wikimedia.org` (article thumbnails since 2026) and `maps.wikimedia.org` (static map pictures). No other host, ever; `WikiHosts.assertAllowed` enforces that one exact four-host set (never a `*.wikimedia.org` pattern) at every client seam (`WikiHttp`'s interceptors for the API and images, `ArticleAudio.toggle` before a URL reaches the SDK player) in every build type — there is no `BuildConfig`/`DEBUG` guard anywhere in `tool/src/main`.
@@ -140,6 +146,16 @@ Wiki is a single-purpose reference tool. **Not browser-adjacent:** 100% native C
 - Don't use Claude Design or its "Handoff to Claude Code" export (emits React, not Compose) — standing house rule.
 
 ## Implementation notes
+
+### Round 2: 2D math and omission notes (2026-11-29, branch `feature/math-2d-and-notes`, stacked on #15)
+
+- **Equations are laid out in two dimensions** (`math/MathLayout.kt`, pure JVM): TeX's Appendix G rules with Computer Modern's parameters in em — fractions on the math axis (display/text clearances, `linethickness=0` binomials), scripts (rule 18, 4θ gap), limits stacked in display and moved aside inline (`movablelimits`), radicals with indices, delimiters sized to their row (glyph while the font's is tall enough, stroked shape beyond), `\big`-style `minsize`, accents (glyph on a single letter, stretched over a group), over/underlines, braces with labels, labelled arrows, tables with MediaWiki's `mwe-math-columnalign-*`/`columnspacing-*` classes (matrices, cases, aligned systems), `menclose`, `mmultiscripts`, `mpadded`/`mspace`/`mphantom`, TeX inter-atom spacing by `data-mjx-texclass`. Unknown elements (`mlongdiv`, `mstack`, `mglyph`), `merror` and forced line breaks return null, and the reader keeps its note. Every one of the 1,656 equations in the seven math fixtures lays out; five math fixtures were added (matrix-mathematics, absolute-value, system-of-linear-equations, stokes-theorem, actuarial-notation).
+- **Tyler's picks:** wide display math shrinks to 70% then scrolls sideways; math is set in the serif face (Noto Serif on the phone, per-glyph fallback for the math alphabets); flat inline math stays text in that face (it wraps), stacked inline math is one drawn formula centered on the line; `{{math}}`/`{{mvar}}` template text (`span.texhtml`) is serif too. Letters already styled by their code point (𝐅, ℝ) are never slanted again — the fallback font has no italic, so Android would skew them.
+- **Omission notes, in place and grouped:** the pipeline leaves an `lw-omitted` marker where it drops an appendix section, a navigation box, a sidebar or a box of links; extraction merges adjacent markers into one `Block.Omission` ("The See also, References and External links sections aren't shown in this reader."). Unknown blocks with visible content, charts (`svg`/`canvas`), unplayable audio/video and figures without media are noted the same way. **Shown now:** every hatnote (unlinked), article message boxes as banners (without the call to action), `<pre>` in monospace, `<hr>`, `<br>` line breaks in paragraphs (not inside spans, where templates stack scripts), EasyTimeline PNGs as figures.
+- **Verified on TLP301:** matrices, cases, aligned systems, integrals with limits, radicals over fractions, inline fractions on the baseline, the 70%-then-scroll equation (swiped), A/A re-layout, the sidebar note, a banner, grouped section notes. Screenshots 14 retaken, 19–25 new. A JVM preview with the phone's own fonts (AWT, outside the repo) drove the visual fixes: bar side bearings, multiple-integral subscripts, accents not widening their base, paren bows.
+- **Maintenance tags and equation numbers (same day, Tyler):** inline maintenance tags (`Inline-Template`: "[citation needed]", "[dead link]", "[vague]", "[clarification needed]", …) are carved out of the `noprint` strip and shown unlinked as muted superscripts (a plain-text table cell reads them as themselves, not "^(…)"); `{{NumBlk}}` equations carry their number at the right ("(Eq.1)", parenthesized as the page shows it), outside the sideways scroll, and an equation the layout cannot draw keeps its number in its note. Tests watched failing first (6 red, then green). Verified on TLP301: Fourier transform's "(Eq.1)" beside its integral, Gettysburg Address's "[citation needed]" (screenshots 26, 27).
+- **Fresh-context review (same day, general-purpose subagent over `c2c5ef3..0146027`)** found 1 critical, 1 important, 4 minor; every one verified against code before fixing, failing tests first where a JVM test can reach it: (1) CRITICAL — the reader closed on any quote holding a drawn formula (Pi's Gauss–Legendre quote, reproduced on TLP301: "Asking for intrinsic measurements of SubcomposeLayout layouts is not supported") — `BlockquoteView`'s `IntrinsicSize.Min` row queried `RichText`'s `BoxWithConstraints`; the bar is now drawn with `drawBehind`, and the fix verified on the same quote; (2) display math in quotes and list items was laid out inline and shrank without limit — `Formula.display` now follows the MathML, and `RichText` puts display formulas on their own lines with the 70%-then-scroll rule (`ui/render/RichSegments.kt`, pure JVM, tested); (3) `MathLayout.supports` now agrees with `layout` (two-part `mfrac`/`mroot`, depth ≤ 64), and the draw-time fallbacks keep the equation number and the muted inline note; (4) a gallery box with nothing to show and a box dropped inside running text now leave notes; (5) section notes never undercount mixed named/unnamed sections; (6) list-item and `<br>` frames keep the muted/math/span flags. Not changed: `Block.Equation.spans` is still computed though the renderer draws the formula (kept for the reading tests); the number label stays one line. Screenshot 28.
+- Suite: 310 tests, green; `assembleRelease` and `./gradlew check` pass. What still does not draw exactly is listed in `rendering-exclusions.md` §11.
 
 ### v1 refresh (2026-11-28, branch `feature/v1-refresh`)
 

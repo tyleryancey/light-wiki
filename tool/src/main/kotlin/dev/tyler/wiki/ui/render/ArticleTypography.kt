@@ -37,6 +37,12 @@ object ArticleTypography {
     /** Display equations, relative to body text. */
     const val EQUATION_EM = 1.05f
 
+    /** Room above a display equation, so its top limits clear the prose. */
+    const val EQUATION_SPACING_EM = 0.3f
+
+    /** Gap between a display equation and its number ("(Eq.1)") at the right. */
+    const val EQUATION_LABEL_GAP_EM = 0.6f
+
     const val LEAD_EM = 1.05f
     const val BODY_EM = 1.0f
     const val CAPTION_EM = 0.85f
